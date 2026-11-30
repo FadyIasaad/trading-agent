@@ -1,0 +1,57 @@
+name: Trading Agent Daily Run
+
+on:
+  schedule:
+    - cron: "45 13 * * 1-5" # 09:45 ET during US summer time (EDT)
+    - cron: "45 14 * * 1-5" # 09:45 ET during US winter time (EST)
+  workflow_dispatch: {}
+
+concurrency:
+  group: trading-run
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  run-agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Lint with ruff
+        run: ruff check .
+
+      - name: Run tests
+        run: pytest -q
+
+      - name: Run Trading Agent (Phase 0 dry-run)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -m src.run
+
+      - name: Commit state updates if changed
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/
+          if ! git diff --cached --quiet; then
+            git pull --rebase
+            git commit -m "chore(state): update bot state"
+            git push
+          else
+            echo "No state changes to commit."
+          fi

@@ -1,0 +1,50 @@
+mode: paper
+symbols: [SPY, GLD, TLT, XLE, EFA, IWM]
+timeframe: 1D
+
+schedule:
+  min_minutes_after_open: 10
+  max_minutes_after_open: 120
+
+risk:
+  risk_per_trade_pct: 0.5
+  max_open_positions: 3
+  max_position_notional_pct: 25.0
+  max_total_open_risk_pct: 1.5
+  daily_loss_limit_pct: 2.0
+  max_drawdown_kill_pct: 10.0
+
+execution:
+  max_gap_atr: 1.0
+  max_slippage_pct: 0.2
+  entry_order_type: limit
+
+strategies:
+  regime_adx_threshold: 20
+  trend:
+    ema_fast: 50
+    ema_slow: 200
+    donchian: 55
+    stop_atr: 2.5
+    trail_atr: 3.0
+  meanrev:
+    rsi_len: 2
+    rsi_entry: 10
+    rsi_exit: 70
+    sma_exit: 5
+    stop_atr: 2.0
+    time_stop_days: 7
+
+backtest:
+  years: 10
+  slippage_bps_per_side: 5
+  cost_safety_multiplier: 1.5
+  holdout_months: 24
+
+throttle:
+  window_trades: 20
+  window_days: 90
+  min_profit_factor: 0.8
+
+alerts:
+  telegram_enabled: true
