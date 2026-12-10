@@ -1,0 +1,69 @@
+{
+  "updated_at": "2026-12-10T15:01:07.690728+00:00",
+  "symbols": {
+    "NVDA": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 2.0,
+      "trades": 38,
+      "win_rate": 39.5,
+      "profit_factor": 0.82,
+      "total_return_pct": -6.54
+    },
+    "TSLA": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 38,
+      "win_rate": 34.2,
+      "profit_factor": 1.16,
+      "total_return_pct": 3.95
+    },
+    "AMD": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 31,
+      "win_rate": 54.8,
+      "profit_factor": 1.22,
+      "total_return_pct": 9.02
+    },
+    "META": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.0,
+      "trades": 52,
+      "win_rate": 40.4,
+      "profit_factor": 1.22,
+      "total_return_pct": 5.02
+    },
+    "QQQ": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 2.6,
+      "trades": 39,
+      "win_rate": 43.6,
+      "profit_factor": 1.1,
+      "total_return_pct": 1.83
+    },
+    "SPY": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 38,
+      "win_rate": 34.2,
+      "profit_factor": 0.99,
+      "total_return_pct": -0.13
+    },
+    "IWM": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 2.0,
+      "trades": 48,
+      "win_rate": 35.4,
+      "profit_factor": 0.84,
+      "total_return_pct": -2.16
+    },
+    "XLE": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 34,
+      "win_rate": 29.4,
+      "profit_factor": 0.63,
+      "total_return_pct": -5.52
+    }
+  }
+}
