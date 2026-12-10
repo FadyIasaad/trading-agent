@@ -1,8 +1,9 @@
-"""Market data fetching (Intraday 15m/1h, Daily MTF, Macro VIX) and technical indicators."""
+"""Market data fetching (Parallel 100-symbol scanner, Intraday 15m/1h, Daily MTF, Macro VIX)."""
 
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -15,7 +16,7 @@ from src.logger import get_logger
 logger = get_logger(__name__)
 
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
-USER_AGENT = "Mozilla/5.0 (compatible; TradingAgent/2.5; +https://github.com/FadyIasaad/trading-agent)"
+USER_AGENT = "Mozilla/5.0 (compatible; TradingAgent/4.0; +https://github.com/FadyIasaad/trading-agent)"
 
 TIMEFRAME_TO_YAHOO = {
     "15m": ("15m", "1mo"),
@@ -27,7 +28,7 @@ TIMEFRAME_TO_YAHOO = {
 def fetch_yahoo_bars(
     symbol: str,
     timeframe: str = "15m",
-    timeout: int = 15,
+    timeout: int = 12,
 ) -> pd.DataFrame:
     """Fetch OHLCV bars (15m, 1h, or 1D) from Yahoo Finance chart API."""
     interval, range_period = TIMEFRAME_TO_YAHOO.get(timeframe, ("15m", "1mo"))
@@ -121,8 +122,32 @@ def fetch_market_data(
     try:
         return fetch_yahoo_bars(symbol, timeframe=timeframe)
     except Exception as exc:
-        logger.error("Failed to fetch market data for %s (%s): %s", symbol, timeframe, exc)
+        logger.warning("Failed to fetch market data for %s (%s): %s", symbol, timeframe, exc)
         return None
+
+
+def fetch_universe_parallel(
+    symbols: list[str],
+    broker: str = "local_paper",
+    timeframe: str = "15m",
+    max_workers: int = 12,
+) -> dict[str, pd.DataFrame]:
+    """Fetch OHLCV bars for up to 100+ symbols concurrently in seconds."""
+    results: dict[str, pd.DataFrame] = {}
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        future_map = {
+            pool.submit(fetch_market_data, sym, broker, timeframe): sym
+            for sym in symbols
+        }
+        for future in as_completed(future_map):
+            sym = future_map[future]
+            try:
+                df = future.result()
+                if df is not None and len(df) >= 30:
+                    results[sym] = df
+            except Exception as exc:
+                logger.warning("Parallel fetch error for %s: %s", sym, exc)
+    return results
 
 
 def fetch_macro_vix() -> Optional[float]:

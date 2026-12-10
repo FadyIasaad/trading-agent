@@ -1,4 +1,4 @@
-"""Main Trading Agent v3.1 Sniper runner: 15m fast trading + hard SL/TP + Auto Break-Even + 5 AI agents."""
+"""Main Trading Agent v4.0 Institutional: Top-100 Market Scanner + 2-Stage Deep AI & Technical Analysis."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from src.market_data import (
     compute_indicators,
     fetch_daily_trend_bias,
     fetch_macro_vix,
-    fetch_market_data,
+    fetch_universe_parallel,
 )
 from src.news_sentiment import NewsSentimentReport, fetch_news_sentiment
 from src.notify import (
@@ -51,8 +51,12 @@ def main(
     halt_path: str = "state/HALT",
     market_data_override: dict[str, pd.DataFrame] | None = None,
 ) -> int:
-    """Execute one fast 15m Sniper trading cycle: manage exits & break-even, scan setups, learn."""
-    logger.info("Starting Trading Agent v3.1 Sniper cycle.")
+    """
+    2-Stage Institutional Pipeline:
+      Stage 1: Concurrently scan 100 top liquid symbols across sectors (15m bars).
+      Stage 2: Deep MTF + Financial News + Macro VIX + Gemini 5-Agent review on top candidates.
+    """
+    logger.info("Starting Trading Agent v4.0 Top-100 Sniper cycle.")
     settings = load_settings(config_path)
 
     display_tz = ZoneInfo(settings.timezone_display)
@@ -89,20 +93,22 @@ def main(
         vix_level = fetch_macro_vix()
         logger.info("Macro VIX level: %s", vix_level)
 
-    # 1. Fetch & enrich market data for configured fast timeframe
+    # 1. Stage 1: Fast Parallel Market Scan across all 100 symbols + held positions
     all_symbols = list(dict.fromkeys(settings.symbols + list(state.open_positions.keys())))
+    raw_map = (
+        {k: v for k, v in market_data_override.items() if v is not None and len(v) >= 30}
+        if market_data_override is not None
+        else fetch_universe_parallel(
+            all_symbols,
+            broker=settings.broker,
+            timeframe=settings.timeframe,
+            max_workers=12,
+        )
+    )
+
     enriched_data: dict[str, pd.DataFrame] = {}
     latest_prices: dict[str, float] = {}
-
-    for sym in all_symbols:
-        raw_df = (
-            market_data_override.get(sym)
-            if market_data_override is not None
-            else fetch_market_data(sym, broker=settings.broker, timeframe=settings.timeframe)
-        )
-        if raw_df is None or len(raw_df) < 30:
-            logger.warning("Skipping %s: insufficient market data.", sym)
-            continue
+    for sym, raw_df in raw_map.items():
         ind_df = compute_indicators(
             raw_df,
             ema_fast=settings.strategies.trend.ema_fast,
@@ -262,25 +268,17 @@ def main(
         save_state(state, state_path)
         return 0
 
-    # 4. Scan for High-Conviction Sniper Opportunities
+    # 4. Stage 1 Technical Screening across all 100 symbols -> Stage 2 Deep AI/MTF/News on Top Candidates
     opened_count = 0
     weights = learning.get_weights()
     disabled = learning.get_disabled_strategies()
     state.disabled_strategies = disabled
 
     if can_trade:
-        candidates = []
+        raw_candidates = []
         for sym in settings.symbols:
             if sym in state.open_positions or sym not in enriched_data:
                 continue
-            daily_bias = "NEUTRAL"
-            if (
-                market_data_override is None
-                and settings.specialized_agents.enable_mtf_filter
-                and settings.timeframe != "1D"
-            ):
-                daily_bias = fetch_daily_trend_bias(sym, broker=settings.broker)
-
             sym_signals = evaluate_symbol_signals(
                 symbol=sym,
                 df=enriched_data[sym],
@@ -288,22 +286,50 @@ def main(
                 strategy_weights=weights,
                 disabled_strategies=disabled,
                 now_utc=now_utc,
-                daily_bias=daily_bias,
+                daily_bias="NEUTRAL",
                 optimized_symbol_params=optimized_params.get(sym),
             )
             if sym_signals:
-                candidates.append(sym_signals[0])
+                raw_candidates.append(sym_signals[0])
 
-        candidates.sort(key=lambda s: s.confidence * (1.0 + s.expected_profit_pct / 10.0), reverse=True)
+        # Rank top candidates by confidence * expected profit potential before deep checks
+        raw_candidates.sort(
+            key=lambda s: s.confidence * (1.0 + s.expected_profit_pct / 10.0),
+            reverse=True,
+        )
+        top_candidates = raw_candidates[: settings.execution.max_deep_candidates]
+        logger.info(
+            "Stage 1 found %d qualifying signals out of %d symbols; deep-scanning top %d.",
+            len(raw_candidates),
+            len(enriched_data),
+            len(top_candidates),
+        )
 
-        for sig in candidates:
+        for sig in top_candidates:
             if len(state.open_positions) >= settings.risk.max_open_positions:
                 break
 
+            # Stage 2A: Multi-Timeframe Daily Confluence Check
+            daily_bias = "NEUTRAL"
+            if (
+                market_data_override is None
+                and settings.specialized_agents.enable_mtf_filter
+                and settings.timeframe != "1D"
+            ):
+                daily_bias = fetch_daily_trend_bias(sig.symbol, broker=settings.broker)
+                sig.daily_bias = daily_bias
+                if daily_bias == "BEARISH":
+                    logger.info("Skipping %s: daily higher-timeframe bias is BEARISH (MTF filter).", sig.symbol)
+                    continue
+                if daily_bias == "BULLISH":
+                    sig.reasons_ar.append("توافق الأطر الزمنية: الاتجاه اليومي العام صاعد (MTF)")
+
+            # Stage 2B: Live Financial News Sentiment
             news_report: NewsSentimentReport | None = None
             if market_data_override is None and settings.specialized_agents.enable_news_sentiment:
                 news_report = fetch_news_sentiment(sig.symbol)
 
+            # Stage 2C: 5-Agent Gemini AI Committee Review
             strat_stats = learning.get_strategy_summary(sig.strategy)
             decision = committee.review_signal(
                 signal=sig,
@@ -428,7 +454,7 @@ def main(
     )
 
     if should_send_summary:
-        note = risk_note or "لم تتوفر فرصة قناص (ثقة +78% وتوافق أكثر من تحليل) حالياً."
+        note = risk_note or "لم تتوفر فرصة قناص (ثقة +68% وتوافق أكثر من تحليل) بين الـ 100 سهم حالياً."
         summary_msg = format_status_summary_message(
             state=state,
             latest_prices=latest_prices,
@@ -447,7 +473,7 @@ def main(
         send_telegram_message(summary_msg)
 
     logger.info(
-        "Sniper cycle complete: scanned=%d, opened=%d, closed=%d, equity=%.2f",
+        "Cycle complete: scanned=%d, opened=%d, closed=%d, equity=%.2f",
         len(enriched_data),
         opened_count,
         closed_count,

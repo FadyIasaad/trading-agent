@@ -1,4 +1,4 @@
-# Trading Agent v3.1 SNIPER — 15m Fast Trading + Hard SL/TP + Auto Break-Even + 5 AI Agents
+# Trading Agent v4.0 INSTITUTIONAL — Top-100 Market Scanner + 2-Stage Deep AI & Technical Analysis
 # ------------------------------------------------------------------
 # للتحويل من التداول التجريبي (paper) إلى التداول الفعلي (live):
 # 1) غيّر mode إلى "live"
@@ -12,8 +12,111 @@ live_trading_confirmed: false
 initial_capital: 10000.0
 timezone_display: Africa/Cairo
 
-# أسهم وصناديق عالية السيولة والحركة السعرية لصفقات قصيرة ذات بوتنشل ربح مرتفع
-symbols: [NVDA, TSLA, AMD, META, QQQ, SPY, IWM, XLE]
+# أفضل 100 أصل عالي السيولة في السوق الأمريكي (مؤشرات، ذهب، نفط، تكنولوجيا، بنوك، صحة، صناعة، استهلاك)
+symbols:
+  # المؤشرات والسلع والسندات
+  - SPY
+  - QQQ
+  - IWM
+  - DIA
+  - GLD
+  - SLV
+  - USO
+  - XLE
+  - XLF
+  - XLK
+  - XLV
+  - XLI
+  - TLT
+  # التكنولوجيا وأشباه الموصلات والذكاء الاصطناعي
+  - NVDA
+  - AAPL
+  - MSFT
+  - AMZN
+  - META
+  - GOOGL
+  - TSLA
+  - AMD
+  - AVGO
+  - NFLX
+  - CRM
+  - ADBE
+  - ORCL
+  - INTC
+  - QCOM
+  - MU
+  - AMAT
+  - LRCX
+  - KLAC
+  - MRVL
+  - PANW
+  - CRWD
+  - SNOW
+  - PLTR
+  - UBER
+  - ABNB
+  - SHOP
+  - COIN
+  - PYPL
+  - SQ
+  - SMCI
+  - ARM
+  # البنوك والخدمات المالية
+  - JPM
+  - BAC
+  - WFC
+  - GS
+  - MS
+  - V
+  - MA
+  - AXP
+  - BLK
+  - C
+  - SCHW
+  # الرعاية الصحية والأدوية
+  - LLY
+  - UNH
+  - JNJ
+  - MRK
+  - ABBV
+  - PFE
+  - TMO
+  - ABT
+  - ISRG
+  - AMGN
+  - GILD
+  # الاستهلاك والتجزئة والترفيه
+  - WMT
+  - COST
+  - HD
+  - LOW
+  - MCD
+  - SBUX
+  - NKE
+  - DIS
+  - BKNG
+  - TGT
+  # الصناعة والطيران والدفاع والطاقة
+  - BA
+  - CAT
+  - GE
+  - LMT
+  - RTX
+  - HON
+  - UNP
+  - DE
+  - XOM
+  - CVX
+  - COP
+  - SLB
+  - OXY
+  # الاتصالات والمواد
+  - T
+  - VZ
+  - TMUS
+  - FCX
+  - NEM
+
 timeframe: 15m # فحص كل 15 دقيقة متزامن مع إغلاق كل شمعة
 
 schedule:
@@ -22,7 +125,7 @@ schedule:
 
 risk:
   risk_per_trade_pct: 0.75
-  max_stop_loss_pct: 1.5 # حد أقصى صارم للخسارة في أي صفقة واحدة (-1.5% كحد أقصى من سعر الدخول)
+  max_stop_loss_pct: 1.5 # حد أقصى صارم للخسارة في أي صفقة واحدة (-1.5% كحد أقصى)
   auto_breakeven_trigger: 0.5 # عند تحقيق 50% من هدف الربح يُرفع وقف الخسارة تلقائياً لسعر الدخول
   max_open_positions: 3
   max_position_notional_pct: 25.0
@@ -36,10 +139,11 @@ execution:
   entry_order_type: limit
   simulated_slippage_bps: 3.0
   simulated_fee_pct: 0.0
+  max_deep_candidates: 6 # تحليل عميق (أخبار + MTF + Gemini AI) لأقوى 6 مرشحين من الـ 100 سهم
 
 strategies:
   regime_adx_threshold: 20
-  min_confidence_score: 0.68 # وضع القناص (Sniper Mode): لا يدخل إلا الفرص القوية جداً
+  min_confidence_score: 0.68 # وضع القناص المتوازن
   min_agreeing_methods: 2 # يشترط توافق طريقتين مستقلتين على الأقل من طرق التحليل الفني
   trend:
     ema_fast: 20

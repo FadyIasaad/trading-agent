@@ -13,7 +13,7 @@ import pandas as pd
 
 from src.config import Settings, load_settings
 from src.logger import get_logger
-from src.market_data import compute_indicators, fetch_market_data
+from src.market_data import compute_indicators, fetch_universe_parallel
 from src.notify import send_telegram_message
 
 logger = get_logger(__name__)
@@ -29,7 +29,7 @@ def simulate_symbol_params(
     max_bars: int = 24,
     slippage_bps: float = 3.0,
 ) -> dict[str, float]:
-    """Run a fast vectorized-loop historical simulation on a single symbol's enriched bars."""
+    """Run a fast historical simulation on a single symbol's enriched bars."""
     if df is None or len(df) < 65:
         return {"trades": 0, "win_rate": 0.0, "profit_factor": 0.0, "total_return_pct": 0.0}
 
@@ -50,7 +50,6 @@ def simulate_symbol_params(
             i += 1
             continue
 
-        # Entry proxy: fast trend breakout, oversold bounce, or momentum surge
         trend_sig = close > float(row["ema_fast"]) and float(row["macd"]) > float(row["macd_signal"])
         mr_sig = float(row["rsi_short"]) <= 15.0 or close <= float(row["bb_lower"])
         mom_sig = float(row["roc"]) >= 0.45 and float(row["volume_ratio"]) >= 1.2
@@ -180,18 +179,22 @@ def main(
     output_path: str = "state/optimized_params.json",
     market_data_override: dict[str, pd.DataFrame] | None = None,
 ) -> int:
-    """Run weekly per-symbol auto-optimization and send a clear Arabic Telegram report."""
+    """Run weekly parallel auto-optimization across the 100-symbol universe."""
     settings = load_settings(config_path)
-    results: dict[str, dict[str, Any]] = {}
-
-    for sym in settings.symbols:
-        raw_df = (
-            market_data_override.get(sym)
-            if market_data_override is not None
-            else fetch_market_data(sym, broker=settings.broker, timeframe=settings.timeframe)
+    raw_map = (
+        market_data_override
+        if market_data_override is not None
+        else fetch_universe_parallel(
+            settings.symbols,
+            broker=settings.broker,
+            timeframe=settings.timeframe,
+            max_workers=12,
         )
+    )
+
+    results: dict[str, dict[str, Any]] = {}
+    for sym, raw_df in raw_map.items():
         if raw_df is None or len(raw_df) < 65:
-            logger.warning("Skipping optimization for %s: insufficient history.", sym)
             continue
         ind_df = compute_indicators(
             raw_df,
@@ -208,17 +211,23 @@ def main(
     logger.info("Auto-optimization completed for %d symbols.", len(results))
 
     if settings.alerts.telegram_enabled and results:
+        top_5 = sorted(
+            results.items(),
+            key=lambda kv: (kv[1].get("profit_factor", 0.0), kv[1].get("win_rate", 0.0)),
+            reverse=True,
+        )[:8]
         lines = [
             "⚙️ <b>تقرير التحسين الذاتي الأسبوعي (Auto-Optimizer)</b>",
-            f"الفريم: {settings.timeframe} | تم اختبار وتحسين {len(results)} أسهم:",
+            f"الفريم: {settings.timeframe} | تم اختبار <b>{len(results)}</b> سهم وصندوق",
             "",
+            "<b>أفضل 8 أسهم أداءً في الاختبار التاريخي:</b>",
         ]
-        for sym, res in results.items():
+        for sym, res in top_5:
             lines.append(
                 f"• <b>{sym}</b>: وقف {res['stop_atr']}×ATR | هدف {res['take_profit_atr']}×ATR "
                 f"(نجاح {res['win_rate']:.0f}% | PF {res['profit_factor']:.2f})"
             )
-        lines.extend(["", "✅ تم حفظ الإعدادات المحسّنة وسيعتمد عليها البوت تلقائياً في الصفقات القادمة."])
+        lines.extend(["", "✅ تم حفظ الإعدادات المحسّنة لجميع الأسهم تلقائياً."])
         send_telegram_message("\n".join(lines))
 
     return 0

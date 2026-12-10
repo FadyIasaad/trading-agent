@@ -32,6 +32,7 @@ class ExecutionConfig(BaseModel):
     entry_order_type: Literal["limit", "market"] = "limit"
     simulated_slippage_bps: float = Field(default=3.0, ge=0.0, le=50.0)
     simulated_fee_pct: float = Field(default=0.0, ge=0.0, le=1.0)
+    max_deep_candidates: int = Field(default=6, ge=1, le=20)
 
 
 class TrendParams(BaseModel):
@@ -66,7 +67,7 @@ class MomentumParams(BaseModel):
 
 class StrategiesConfig(BaseModel):
     regime_adx_threshold: float = Field(gt=0.0, lt=100.0)
-    min_confidence_score: float = Field(default=0.78, ge=0.3, le=0.95)
+    min_confidence_score: float = Field(default=0.68, ge=0.3, le=0.95)
     min_agreeing_methods: int = Field(default=2, ge=1, le=4)
     trend: TrendParams
     meanrev: MeanRevParams
