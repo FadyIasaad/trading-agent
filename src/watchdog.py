@@ -1,4 +1,4 @@
-"""Phase 0 dry-run watchdog script."""
+"""Watchdog monitor: alerts in clear Arabic ONLY if the bot missed a scheduled weekday run."""
 
 from __future__ import annotations
 
@@ -18,21 +18,30 @@ def main(
     config_path: str = "config/settings.yaml",
     state_path: str = "state/state.json",
 ) -> int:
-    """Check last_run_date in state.json (dry-run in Phase 0, broker calendar added in Phase 5a)."""
+    """Verify that the trading agent ran today (Mon-Fri); send a clear Arabic alert only if missed."""
     settings = load_settings(config_path)
-    state = load_state(state_path)
-    today_ny = datetime.now(NY_TZ).strftime("%Y-%m-%d")
+    state = load_state(state_path, initial_capital=settings.initial_capital)
+    now_ny = datetime.now(NY_TZ)
+    today_ny = now_ny.strftime("%Y-%m-%d")
 
     logger.info("Watchdog check: today_ny=%s, last_run_date=%s", today_ny, state.last_run_date)
 
+    # Skip weekends
+    if now_ny.weekday() >= 5:
+        logger.info("Weekend detected; skipping watchdog alert.")
+        return 0
+
     if state.last_run_date != today_ny:
         msg = (
-            f"[Watchdog - Phase 0 Dry Run]\n"
-            f"Date (NY): {today_ny}\n"
-            f"last_run_date is {state.last_run_date} (normal during Phase 0 dry-run)."
+            "⚠️ <b>تنبيه مراقبة البوت (Watchdog)</b>\n"
+            f"📅 التاريخ (NY): {today_ny}\n"
+            f"🕒 آخر تشغيل مسجل: {state.last_run_date or 'لم يعمل بعد'}\n"
+            "لم يقم البوت بالتشغيل اليوم حتى الآن. يرجى مراجعة تبويب Actions على GitHub للتأكد من عدم وجود خطأ."
         )
         if settings.alerts.telegram_enabled:
             send_telegram_message(msg)
+    else:
+        logger.info("Watchdog OK: bot already ran today (%s).", today_ny)
     return 0
 
 

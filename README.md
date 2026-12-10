@@ -1,16 +1,59 @@
-# Trading Agent MVP (Paper Only)
+# Trading Agent v2.0 (Multi-Analysis + AI Agents + Self-Learning)
 
-A small, reliable, long-only daily ETF paper trading bot running on GitHub Actions.
+نظام تداول آلي متكامل يعمل على **GitHub Actions**، يجمع بين **التحليل الفني متعدد الاستراتيجيات**، **لجنة وكلاء الذكاء الاصطناعي (AI Agents Committee)**، و**محرك التطوير والتعلم الذاتي** مع رسائل تيليجرام عربية واضحة ومفصلة.
 
-## Quick Start (Phase 0)
+---
 
-1. Create a **Private** GitHub repository named `trading-agent`.
-2. Upload all files from this folder into the repository.
-3. Add GitHub Secrets (`Settings -> Secrets and variables -> Actions`):
+## أبرز المميزات الجديدة في الإصدار 2.0
+
+1. **تداول تجريبي فوري (Paper Trading) بدون الحاجة لأي API وسيط**:
+   - يعمل فور رفعه عبر `broker: local_paper` بأسعار السوق الحقيقية ورصيد افتراضي `$10,000`، ويحسب الأرباح والخسائر والوقف والهدف بدقة.
+2. **محرك تحليل متعدد الاستراتيجيات (`src/strategies.py`)**:
+   - **تتبع الاتجاه (Trend Following)**: EMA 50/200 + Donchian Breakout + ADX + MACD.
+   - **الارتداد للمتوسط (Mean Reversion)**: RSI(2)/RSI(14) + Bollinger Bands + SMA Exit.
+   - **اختراق الزخم والسيولة (Momentum Breakout)**: قفزات حجم التداول (Volume Surge) + ROC + MACD Histogram.
+   - تصنيف تلقائي لحالة السوق (`TRENDING_UP`, `TRENDING_DOWN`, `RANGING`, `HIGH_VOLATILITY`).
+3. **لجنة وكلاء الذكاء الاصطناعي (`src/ai_agents.py`)**:
+   - **وكيل التحليل الفني** + **وكيل المخاطر وحالة السوق** + **وكيل التعلم الذاتي** + **مدير المحفظة** يتشاورون ويصوّتون قبل كل صفقة.
+   - يدعم الربط الاختياري مع **Gemini API** (`GEMINI_API_KEY`) أو **OpenAI** (`OPENAI_API_KEY`) لتحليل عميق ومراجعة الدروس المستفادة بعد إغلاق كل صفقة، ويعمل تلقائياً بالتحليل الكمي المتقدم حتى لو لم تضف مفتاح AI.
+4. **محرك التعلم والتطوير الذاتي (`src/learning.py`)**:
+   - يحفظ تاريخ كل صفقة في `state/journal.csv` وذاكرة التعلم في `state/learning.json`.
+   - يرفع أوزان الاستراتيجيات الرابحة ويخفض أو يوقف الاستراتيجيات الخاسرة تلقائياً.
+5. **رسائل تيليجرام عربية واضحة ومفصلة (`src/notify.py`)**:
+   - عند **الدخول**: وقت الدخول المحدد (توقيت القاهرة ونيويورك)، وقت الخروج المخطط، سعر الدخول، الهدف، **نسبة الربح المتوقعة (%)**، وقف الخسارة، وأسباب الدخول ورأي وكلاء الذكاء الاصطناعي.
+   - عند **الإغلاق**: وقت الدخول والخروج الفعلي، **النتيجة النهائية ($ و % و R-multiple)**، سبب الإغلاق، ورصيد المحفظة الجديد، والدرس المستفاد.
+
+---
+
+## خطوات التشغيل السريع (تداول تجريبي)
+
+1. استبدل الملفات في مستودعك `FadyIasaad/trading-agent` بهذه الملفات واعمل `Commit & Push`.
+2. تأكد من وجود الأسرار التالية في GitHub (`Settings -> Secrets and variables -> Actions`):
    - `TELEGRAM_BOT_TOKEN`
    - `TELEGRAM_CHAT_ID`
-4. Go to **Actions -> Trading Agent Daily Run -> Run workflow**.
-5. Verify the run turns green in under 1 minute and you receive a Telegram message.
+   - *(اختياري وموصى به)* `GEMINI_API_KEY` لتفعيل التحليل العميق عبر وكلاء الذكاء الاصطناعي (يمكنك الحصول على مفتاح مجاني من Google AI Studio).
+3. اذهب إلى تبويب **Actions -> Trading Agent Run -> Run workflow** لتشغيل أول دورة فوراً.
 
-## Emergency Stop (HALT)
-Create an empty file named `state/HALT` and commit it. The bot will stop taking any actions and send a HALT alert until you delete `state/HALT`.
+---
+
+## كيفية التحويل إلى التداول الفعلي (Live Trading) بأمان
+
+تم وضع **3 بوابات أمان** لمنع أي تداول فعلي بالخطأ. عندما تصبح جاهزاً للانتقال للتداول الحقيقي عبر **Alpaca**:
+
+1. في ملف `config/settings.yaml` عدّل السطور الثلاثة الأولى:
+   ```yaml
+   mode: live
+   broker: alpaca
+   live_trading_confirmed: true
+   ```
+2. في إعدادات GitHub Secrets (`Settings -> Secrets and variables -> Actions`) أضف:
+   - `ALPACA_API_KEY` (مفتاح حساب Alpaca Live)
+   - `ALPACA_SECRET_KEY` (المفتاح السري لحساب Alpaca Live)
+   - `ALLOW_LIVE_TRADING` بقيمة `true`
+3. *(للتداول التجريبي عبر Alpaca Paper قبل الفعلي)*: أبقِ `mode: paper` وغيّر فقط `broker: alpaca` وأضف مفاتيح Alpaca Paper.
+
+---
+
+## الإيقاف الطارئ (Emergency HALT)
+
+لإيقاف البوت فوراً في أي وقت، أنشئ ملفاً فارغاً باسم `state/HALT` واعمل له Commit. سيتوقف البوت عن أي عمليات حتى تحذف الملف.

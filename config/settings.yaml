@@ -1,39 +1,81 @@
+# Trading Agent v2.0 Configuration
+# ------------------------------------------------------------------
+# للتحويل من التداول التجريبي (paper) إلى التداول الفعلي (live):
+# 1) غيّر mode إلى "live"
+# 2) غيّر broker إلى "alpaca"
+# 3) غيّر live_trading_confirmed إلى true
+# 4) أضف في GitHub Secrets: ALPACA_API_KEY و ALPACA_SECRET_KEY و ALLOW_LIVE_TRADING=true
+# ------------------------------------------------------------------
 mode: paper
+broker: local_paper # "local_paper" (يعمل فوراً بدون API) أو "alpaca" (للتجريبي أو الفعلي على Alpaca)
+live_trading_confirmed: false
+initial_capital: 10000.0
+timezone_display: Africa/Cairo
+
 symbols: [SPY, GLD, TLT, XLE, EFA, IWM]
 timeframe: 1D
 
 schedule:
   min_minutes_after_open: 10
-  max_minutes_after_open: 120
+  max_minutes_after_open: 390
 
 risk:
-  risk_per_trade_pct: 0.5
+  risk_per_trade_pct: 0.75
   max_open_positions: 3
   max_position_notional_pct: 25.0
-  max_total_open_risk_pct: 1.5
-  daily_loss_limit_pct: 2.0
+  max_total_open_risk_pct: 2.5
+  daily_loss_limit_pct: 2.5
   max_drawdown_kill_pct: 10.0
 
 execution:
-  max_gap_atr: 1.0
+  max_gap_atr: 1.5
   max_slippage_pct: 0.2
   entry_order_type: limit
+  simulated_slippage_bps: 5.0
+  simulated_fee_pct: 0.0
 
 strategies:
   regime_adx_threshold: 20
+  min_confidence_score: 0.58
   trend:
     ema_fast: 50
     ema_slow: 200
-    donchian: 55
-    stop_atr: 2.5
-    trail_atr: 3.0
+    donchian: 20
+    stop_atr: 2.0
+    take_profit_atr: 4.5
+    trail_atr: 2.5
+    time_stop_days: 20
   meanrev:
     rsi_len: 2
-    rsi_entry: 10
+    rsi_entry: 15
     rsi_exit: 70
     sma_exit: 5
-    stop_atr: 2.0
+    stop_atr: 1.8
+    take_profit_atr: 3.2
     time_stop_days: 7
+  momentum:
+    roc_len: 10
+    min_roc_pct: 2.0
+    volume_surge_ratio: 1.25
+    stop_atr: 2.0
+    take_profit_atr: 4.0
+    trail_atr: 2.5
+    time_stop_days: 15
+
+learning:
+  enabled: true
+  min_trades_for_adaptation: 3
+  min_weight: 0.4
+  max_weight: 1.6
+  window_trades: 20
+  min_profit_factor: 0.75
+
+ai_advisor:
+  enabled: true # يعمل تلقائياً إذا أضفت GEMINI_API_KEY أو OPENAI_API_KEY في Secrets وإلا يعتمد على التحليل الكمي
+  provider: gemini # "gemini" أو "openai"
+  model: gemini-2.5-flash
+  allow_ai_veto: true
+  timeout_seconds: 15
 
 backtest:
   years: 10
@@ -48,3 +90,5 @@ throttle:
 
 alerts:
   telegram_enabled: true
+  language: ar
+  send_no_trade_summary: true

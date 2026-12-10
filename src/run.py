@@ -1,14 +1,34 @@
-"""Phase 0 dry-run entry point (no broker calls)."""
+"""Main Trading Agent v2.0 runner: multi-analysis, AI agents committee, self-learning, paper & live."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+import pandas as pd
+
+from src.ai_agents import MultiAgentCommittee
+from src.broker import build_broker
 from src.config import load_settings
+from src.learning import LearningEngine
 from src.logger import get_logger
-from src.notify import send_telegram_message
-from src.state import is_halted, load_state
+from src.market_data import compute_indicators, fetch_market_data
+from src.notify import (
+    format_status_summary_message,
+    format_trade_closed_message,
+    format_trade_opened_message,
+    send_telegram_message,
+)
+from src.risk import calculate_position_size, check_portfolio_risk_gates, current_open_risk
+from src.state import (
+    PositionState,
+    append_journal_row,
+    is_halted,
+    load_state,
+    save_state,
+    trigger_halt,
+)
+from src.strategies import evaluate_exit, evaluate_symbol_signals
 
 logger = get_logger(__name__)
 NY_TZ = ZoneInfo("America/New_York")
@@ -17,47 +37,368 @@ NY_TZ = ZoneInfo("America/New_York")
 def main(
     config_path: str = "config/settings.yaml",
     state_path: str = "state/state.json",
+    learning_path: str = "state/learning.json",
+    journal_path: str = "state/journal.csv",
     halt_path: str = "state/HALT",
+    market_data_override: dict[str, pd.DataFrame] | None = None,
 ) -> int:
-    """Run Phase 0 verification: validate config, check HALT, validate state, ping Telegram."""
-    logger.info("Starting Trading Agent MVP (Phase 0 dry-run).")
-
+    """Execute one full trading cycle: manage exits, scan entries, learn, and report to Telegram."""
+    logger.info("Starting Trading Agent v2.0 cycle.")
     settings = load_settings(config_path)
-    logger.info(
-        "Config validated: mode=%s, symbols=%s, timeframe=%s",
-        settings.mode,
-        ",".join(settings.symbols),
-        settings.timeframe,
-    )
+
+    display_tz = ZoneInfo(settings.timezone_display)
+    now_utc = datetime.now(timezone.utc)
+    now_ny_dt = now_utc.astimezone(NY_TZ)
+    now_local_dt = now_utc.astimezone(display_tz)
+
+    today_ny = now_ny_dt.strftime("%Y-%m-%d")
+    now_local_str = now_local_dt.strftime("%Y-%m-%d %H:%M (%Z)")
+    now_ny_str = now_ny_dt.strftime("%Y-%m-%d %H:%M %Z")
 
     if is_halted(halt_path):
-        msg = "Trading Agent HALTED: state/HALT file detected. No action taken."
-        logger.warning(msg)
+        msg = (
+            "⛔ <b>البوت متوقف (HALT)</b>\n"
+            "تم اكتشاف ملف <code>state/HALT</code> ولن يتم فتح أي صفقات جديدة حتى يتم حذفه."
+        )
+        logger.warning("Trading Agent HALTED via state/HALT.")
         if settings.alerts.telegram_enabled:
             send_telegram_message(msg)
         return 0
 
-    state = load_state(state_path)
+    state = load_state(state_path, initial_capital=settings.initial_capital)
+    learning = LearningEngine(settings.learning, path=learning_path)
+    committee = MultiAgentCommittee(settings.ai_advisor)
+    broker = build_broker(settings)
+
+    # Reset daily PnL tracker on a new trading day
+    if state.daily_pnl_date != today_ny:
+        state.daily_pnl_date = today_ny
+        state.daily_pnl_marker = 0.0
+
+    # 1. Fetch & enrich market data for all symbols (plus any held symbol not in config list)
+    all_symbols = list(dict.fromkeys(settings.symbols + list(state.open_positions.keys())))
+    enriched_data: dict[str, pd.DataFrame] = {}
+    latest_prices: dict[str, float] = {}
+
+    for sym in all_symbols:
+        raw_df = (
+            market_data_override.get(sym)
+            if market_data_override is not None
+            else fetch_market_data(sym, broker=settings.broker)
+        )
+        if raw_df is None or len(raw_df) < 30:
+            logger.warning("Skipping %s: insufficient market data.", sym)
+            continue
+        ind_df = compute_indicators(
+            raw_df,
+            ema_fast=settings.strategies.trend.ema_fast,
+            ema_slow=settings.strategies.trend.ema_slow,
+            donchian_len=settings.strategies.trend.donchian,
+            rsi_short_len=settings.strategies.meanrev.rsi_len,
+            sma_exit_len=settings.strategies.meanrev.sma_exit,
+            roc_len=settings.strategies.momentum.roc_len,
+        )
+        enriched_data[sym] = ind_df
+        latest_prices[sym] = round(float(ind_df.iloc[-1]["close"]), 2)
+
+    if not enriched_data:
+        msg = (
+            "⚠️ <b>تعذر جلب بيانات السوق</b>\n"
+            f"الوقت: {now_local_str}\n"
+            "لم يتمكن البوت من تحديث الأسعار في هذه الدورة، سيعاود المحاولة تلقائياً في الدورة القادمة."
+        )
+        logger.error("No market data fetched for any symbol.")
+        if settings.alerts.telegram_enabled:
+            send_telegram_message(msg)
+        return 1
+
+    # 2. Manage Open Positions (Check Exits, Trailing Stops, and Record Results)
+    closed_count = 0
+    for sym in list(state.open_positions.keys()):
+        pos = state.open_positions[sym]
+        df = enriched_data.get(sym)
+        if df is None:
+            continue
+
+        bar = df.iloc[-1]
+        pos.highest_price = max(pos.highest_price or pos.entry_price, float(bar["high"]))
+        pos.lowest_price = min(pos.lowest_price or pos.entry_price, float(bar["low"]))
+
+        decision = evaluate_exit(pos, df, settings, today_ny)
+        if decision.updated_trailing_stop is not None:
+            pos.trailing_stop = decision.updated_trailing_stop
+
+        if decision.should_exit:
+            fill = broker.submit_sell(sym, pos.qty, decision.exit_price)
+            exit_price = fill.fill_price
+            gross_pnl = (exit_price - pos.entry_price) * pos.qty
+            net_pnl = round(gross_pnl - fill.fees, 2)
+            pnl_pct = round(((exit_price - pos.entry_price) / pos.entry_price) * 100.0, 2)
+            risk_per_share = max(0.01, pos.entry_price - pos.stop_loss)
+            r_multiple = round((exit_price - pos.entry_price) / risk_per_share, 2)
+
+            mfe_pct = round(((pos.highest_price - pos.entry_price) / pos.entry_price) * 100.0, 2)
+            mae_pct = round(((pos.entry_price - pos.lowest_price) / pos.entry_price) * 100.0, 2)
+
+            if settings.broker == "local_paper":
+                state.cash = round(state.cash + (exit_price * pos.qty) - fill.fees, 2)
+
+            state.total_realized_pnl = round(state.total_realized_pnl + net_pnl, 2)
+            state.daily_pnl_marker = round(state.daily_pnl_marker + net_pnl, 2)
+            state.closed_trades_count += 1
+            if net_pnl > 0:
+                state.winning_trades_count += 1
+
+            del state.open_positions[sym]
+            closed_count += 1
+
+            # Refresh equity
+            state.equity, state.cash = broker.get_account_equity_and_cash(state, latest_prices)
+            state.peak_equity = max(state.peak_equity, state.equity)
+
+            # AI Reflection + Quantitative Self-Learning
+            ai_lesson = committee.reflect_on_closed_trade(
+                symbol=sym,
+                strategy=pos.strategy,
+                entry_price=pos.entry_price,
+                exit_price=exit_price,
+                pnl_usd=net_pnl,
+                pnl_pct=pnl_pct,
+                r_multiple=r_multiple,
+                reason_ar=decision.reason_ar,
+                mae_pct=mae_pct,
+                mfe_pct=mfe_pct,
+            )
+            learning_note = learning.record_closed_trade(
+                symbol=sym,
+                strategy=pos.strategy,
+                pnl_usd=net_pnl,
+                pnl_pct=pnl_pct,
+                r_multiple=r_multiple,
+                reason_code=decision.reason_code,
+                mae_pct=mae_pct,
+                mfe_pct=mfe_pct,
+                ai_lesson_ar=ai_lesson,
+            )
+            state.disabled_strategies = learning.get_disabled_strategies()
+
+            append_journal_row(
+                {
+                    "timestamp": now_utc.isoformat(),
+                    "date": today_ny,
+                    "symbol": sym,
+                    "tactic": pos.strategy,
+                    "event": "CLOSE",
+                    "regime": pos.regime,
+                    "side": "SELL",
+                    "qty": pos.qty,
+                    "price": exit_price,
+                    "stop_price": pos.stop_loss,
+                    "take_profit": pos.take_profit,
+                    "expected_profit_pct": pos.expected_profit_pct,
+                    "pnl_usd": net_pnl,
+                    "pnl_pct": pnl_pct,
+                    "reason": decision.reason_code,
+                    "fees": fill.fees,
+                    "slippage": fill.slippage,
+                    "r_multiple": r_multiple,
+                    "mae": mae_pct,
+                    "mfe": mfe_pct,
+                    "confidence": pos.confidence,
+                },
+                journal_path=journal_path,
+            )
+
+            if settings.alerts.telegram_enabled:
+                close_msg = format_trade_closed_message(
+                    pos=pos,
+                    exit_price=exit_price,
+                    exit_time_local=now_local_str,
+                    exit_time_ny=now_ny_str,
+                    pnl_usd=net_pnl,
+                    pnl_pct=pnl_pct,
+                    r_multiple=r_multiple,
+                    reason_ar=decision.reason_ar,
+                    learning_note_ar=learning_note,
+                    mode=settings.mode,
+                    broker=settings.broker,
+                    new_equity=state.equity,
+                )
+                send_telegram_message(close_msg)
+
+    # 3. Refresh Equity & Check Portfolio Risk Gates
+    state.equity, state.cash = broker.get_account_equity_and_cash(state, latest_prices)
+    state.peak_equity = max(state.peak_equity, state.equity)
+
+    can_trade, kill_switch, risk_note = check_portfolio_risk_gates(state, settings.risk)
+    if kill_switch:
+        trigger_halt(risk_note, halt_path=halt_path)
+        logger.error("Kill-switch triggered: %s", risk_note)
+        if settings.alerts.telegram_enabled:
+            send_telegram_message(f"🚨 <b>إيقاف طوارئ تلقائي (Kill Switch)</b>\n{risk_note}")
+        state.last_run_date = today_ny
+        state.last_run_timestamp = now_utc.isoformat()
+        save_state(state, state_path)
+        return 0
+
+    # 4. Scan for New High-Potential Opportunities Across All Strategies
+    opened_count = 0
+    weights = learning.get_weights()
+    disabled = learning.get_disabled_strategies()
+    state.disabled_strategies = disabled
+
+    if can_trade:
+        candidates = []
+        for sym in settings.symbols:
+            if sym in state.open_positions or sym not in enriched_data:
+                continue
+            sym_signals = evaluate_symbol_signals(
+                symbol=sym,
+                df=enriched_data[sym],
+                settings=settings,
+                strategy_weights=weights,
+                disabled_strategies=disabled,
+                now_ny=now_ny_dt,
+            )
+            if sym_signals:
+                # Best strategy signal for this symbol
+                candidates.append(sym_signals[0])
+
+        candidates.sort(key=lambda s: s.confidence, reverse=True)
+
+        for sig in candidates:
+            if len(state.open_positions) >= settings.risk.max_open_positions:
+                break
+
+            strat_stats = learning.get_strategy_summary(sig.strategy)
+            decision = committee.review_signal(
+                signal=sig,
+                strategy_stats=strat_stats,
+                recent_lessons=learning.memory.recent_lessons,
+                open_positions_count=len(state.open_positions),
+                max_open_positions=settings.risk.max_open_positions,
+            )
+            if not decision.approved:
+                logger.info("AI Committee vetoed %s (%s): %s", sig.symbol, sig.strategy, decision.summary_ar)
+                continue
+
+            qty = calculate_position_size(
+                equity=state.equity,
+                cash=state.cash,
+                entry_price=sig.entry_price,
+                stop_loss=sig.stop_loss,
+                risk_cfg=settings.risk,
+                current_open_risk_usd=current_open_risk(state),
+            )
+            if qty <= 0:
+                logger.info("Skipping %s: calculated position size is 0.", sig.symbol)
+                continue
+
+            fill = broker.submit_buy(sig.symbol, qty, sig.entry_price)
+            if settings.broker == "local_paper":
+                state.cash = round(state.cash - (fill.fill_price * qty) - fill.fees, 2)
+
+            pos = PositionState(
+                symbol=sig.symbol,
+                strategy=sig.strategy,
+                regime=sig.regime,
+                side="BUY",
+                qty=qty,
+                entry_price=fill.fill_price,
+                stop_loss=sig.stop_loss,
+                take_profit=sig.take_profit,
+                trailing_stop=sig.trailing_stop,
+                expected_profit_pct=sig.expected_profit_pct,
+                risk_pct=sig.risk_pct,
+                risk_reward_ratio=sig.risk_reward_ratio,
+                confidence=decision.adjusted_confidence,
+                entry_time_utc=now_utc.isoformat(),
+                entry_time_local=now_local_str,
+                entry_time_ny=now_ny_str,
+                planned_exit_date=sig.planned_exit_date,
+                max_hold_days=sig.max_hold_days,
+                highest_price=fill.fill_price,
+                lowest_price=fill.fill_price,
+                entry_reasons=sig.reasons_ar,
+                ai_note=decision.summary_ar,
+                order_id=fill.order_id,
+            )
+            state.open_positions[sig.symbol] = pos
+            opened_count += 1
+
+            state.equity, state.cash = broker.get_account_equity_and_cash(state, latest_prices)
+
+            append_journal_row(
+                {
+                    "timestamp": now_utc.isoformat(),
+                    "date": today_ny,
+                    "symbol": sig.symbol,
+                    "tactic": sig.strategy,
+                    "event": "OPEN",
+                    "regime": sig.regime,
+                    "side": "BUY",
+                    "qty": qty,
+                    "price": fill.fill_price,
+                    "stop_price": sig.stop_loss,
+                    "take_profit": sig.take_profit,
+                    "expected_profit_pct": sig.expected_profit_pct,
+                    "pnl_usd": 0.0,
+                    "pnl_pct": 0.0,
+                    "reason": "ENTRY_SIGNAL",
+                    "fees": fill.fees,
+                    "slippage": fill.slippage,
+                    "r_multiple": 0.0,
+                    "mae": 0.0,
+                    "mfe": 0.0,
+                    "confidence": decision.adjusted_confidence,
+                },
+                journal_path=journal_path,
+            )
+
+            if settings.alerts.telegram_enabled:
+                open_msg = format_trade_opened_message(
+                    pos=pos,
+                    mode=settings.mode,
+                    broker=settings.broker,
+                    equity=state.equity,
+                    ai_summary=decision.summary_ar,
+                )
+                send_telegram_message(open_msg)
+
+    # 5. Persist State & Send Clean Summary if No Trade Alerts Were Sent
+    state.last_run_date = today_ny
+    state.last_run_timestamp = now_utc.isoformat()
+    save_state(state, state_path)
+
+    if (
+        settings.alerts.telegram_enabled
+        and opened_count == 0
+        and closed_count == 0
+        and settings.alerts.send_no_trade_summary
+    ):
+        note = risk_note or "لم تتوفر فرصة تستوفي شروط الثقة والعائد/المخاطرة حالياً."
+        summary_msg = format_status_summary_message(
+            state=state,
+            latest_prices=latest_prices,
+            weights=weights,
+            scanned_count=len(enriched_data),
+            opened_count=opened_count,
+            closed_count=closed_count,
+            now_local=now_local_str,
+            now_ny=now_ny_str,
+            mode=settings.mode,
+            broker=settings.broker,
+            note_ar=note,
+        )
+        send_telegram_message(summary_msg)
+
     logger.info(
-        "State validated: schema_version=%s, last_run_date=%s, open_positions=%d",
-        state.schema_version,
-        state.last_run_date,
-        len(state.open_positions),
+        "Cycle complete: scanned=%d, opened=%d, closed=%d, equity=%.2f",
+        len(enriched_data),
+        opened_count,
+        closed_count,
+        state.equity,
     )
-
-    now_ny = datetime.now(NY_TZ).strftime("%Y-%m-%d %H:%M:%S %Z")
-    report = (
-        f"[Trading Agent MVP - Phase 0 Dry Run]\n"
-        f"Time (NY): {now_ny}\n"
-        f"Mode: {settings.mode}\n"
-        f"Symbols: {', '.join(settings.symbols)}\n"
-        f"Status: OK (Config & State valid, no broker connected yet)"
-    )
-
-    if settings.alerts.telegram_enabled:
-        send_telegram_message(report)
-
-    logger.info("Phase 0 dry-run completed successfully.")
     return 0
 
 

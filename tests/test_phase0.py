@@ -1,4 +1,4 @@
-"""Acceptance tests for Phase 0."""
+"""Comprehensive tests for Trading Agent v2.0 (config, strategies, AI agents, learning, paper trading)."""
 
 from __future__ import annotations
 
@@ -6,34 +6,79 @@ import logging
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import numpy as np
+import pandas as pd
 import pytest
 import yaml
 from pydantic import ValidationError
 
+from src.ai_agents import MultiAgentCommittee
 from src.config import load_settings
+from src.learning import LearningEngine
 from src.logger import SecretRedactingFilter
+from src.market_data import compute_indicators
 from src.notify import send_telegram_message
 from src.run import main as run_main
 from src.state import is_halted, load_state
 
 
+def _make_uptrend_df(days: int = 220, start_price: float = 100.0) -> pd.DataFrame:
+    """Create a synthetic strong uptrend OHLCV DataFrame that triggers trend/momentum signals."""
+    dates = pd.date_range("2025-01-01", periods=days, freq="B", tz="UTC")
+    # Smooth climb with a breakout on the final day
+    closes = np.linspace(start_price, start_price * 1.45, days)
+    closes[-1] = closes[-2] * 1.035  # breakout candle
+    highs = closes * 1.01
+    lows = closes * 0.99
+    opens = closes * 0.995
+    volumes = np.full(days, 1_000_000.0)
+    volumes[-1] = 2_200_000.0  # strong volume surge
+
+    return pd.DataFrame(
+        {
+            "timestamp": dates,
+            "open": opens,
+            "high": highs,
+            "low": lows,
+            "close": closes,
+            "volume": volumes,
+        }
+    )
+
+
 def test_default_settings_valid() -> None:
     settings = load_settings("config/settings.yaml")
     assert settings.mode == "paper"
-    assert settings.timeframe == "1D"
+    assert settings.broker == "local_paper"
+    assert settings.live_trading_confirmed is False
     assert "SPY" in settings.symbols
-    assert settings.risk.risk_per_trade_pct == 0.5
 
 
-def test_live_mode_rejected(tmp_path: Path) -> None:
+def test_live_mode_rejected_without_safety_gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ALLOW_LIVE_TRADING", raising=False)
     with open("config/settings.yaml", "r", encoding="utf-8") as handle:
         data = yaml.safe_load(handle)
     data["mode"] = "live"
-    bad_cfg = tmp_path / "bad_settings.yaml"
+    bad_cfg = tmp_path / "bad_live.yaml"
     bad_cfg.write_text(yaml.safe_dump(data), encoding="utf-8")
 
     with pytest.raises(ValidationError):
         load_settings(bad_cfg)
+
+
+def test_live_mode_allowed_with_all_safety_gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALLOW_LIVE_TRADING", "true")
+    with open("config/settings.yaml", "r", encoding="utf-8") as handle:
+        data = yaml.safe_load(handle)
+    data["mode"] = "live"
+    data["broker"] = "alpaca"
+    data["live_trading_confirmed"] = True
+    good_live = tmp_path / "good_live.yaml"
+    good_live.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    settings = load_settings(good_live)
+    assert settings.mode == "live"
+    assert settings.broker == "alpaca"
 
 
 def test_excessive_risk_rejected(tmp_path: Path) -> None:
@@ -49,7 +94,8 @@ def test_excessive_risk_rejected(tmp_path: Path) -> None:
 
 def test_default_state_valid() -> None:
     state = load_state("state/state.json")
-    assert state.schema_version == 1
+    assert state.schema_version == 2
+    assert state.cash == 10000.0
     assert state.open_positions == {}
 
 
@@ -88,13 +134,92 @@ def test_send_telegram_success() -> None:
     mock_post.assert_called_once()
 
 
-def test_run_dry_run_succeeds(tmp_path: Path) -> None:
-    halt_file = tmp_path / "HALT"
-    with patch("src.run.send_telegram_message", return_value=True) as mock_tg:
-        code = run_main(
-            config_path="config/settings.yaml",
-            state_path="state/state.json",
-            halt_path=str(halt_file),
+def test_learning_engine_adapts_weights(tmp_path: Path) -> None:
+    settings = load_settings("config/settings.yaml")
+    learn_file = tmp_path / "learning.json"
+    engine = LearningEngine(settings.learning, path=learn_file)
+
+    initial_weight = engine.get_weights()["trend_following"]
+    for _ in range(4):
+        engine.record_closed_trade(
+            symbol="SPY",
+            strategy="trend_following",
+            pnl_usd=150.0,
+            pnl_pct=3.0,
+            r_multiple=2.0,
+            reason_code="TAKE_PROFIT",
+            mae_pct=0.5,
+            mfe_pct=3.2,
         )
-    assert code == 0
-    mock_tg.assert_called_once()
+    updated_weight = engine.get_weights()["trend_following"]
+    assert updated_weight > initial_weight
+
+
+def test_end_to_end_paper_trade_open_and_close(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    state_file = tmp_path / "state.json"
+    learning_file = tmp_path / "learning.json"
+    journal_file = tmp_path / "journal.csv"
+    halt_file = tmp_path / "HALT"
+
+    df_open = _make_uptrend_df()
+    sent_messages: list[str] = []
+
+    def capture_tg(text: str, **kwargs: object) -> bool:
+        sent_messages.append(text)
+        return True
+
+    # Cycle 1: Open a paper trade on SPY
+    with patch("src.run.send_telegram_message", side_effect=capture_tg):
+        code1 = run_main(
+            config_path="config/settings.yaml",
+            state_path=str(state_file),
+            learning_path=str(learning_file),
+            journal_path=str(journal_file),
+            halt_path=str(halt_file),
+            market_data_override={"SPY": df_open},
+        )
+    assert code1 == 0
+    state_after_open = load_state(state_file)
+    assert "SPY" in state_after_open.open_positions
+    assert len(sent_messages) == 1
+    assert "صفقة جديدة" in sent_messages[0]
+    assert "وقت الدخول المحدد" in sent_messages[0]
+    assert "وقت الخروج المخطط" in sent_messages[0]
+    assert "هدف الربح" in sent_messages[0]
+
+    # Cycle 2: Simulate Take-Profit hit and verify Trade Closed result message & learning
+    pos = state_after_open.open_positions["SPY"]
+    df_close = df_open.copy()
+    df_close.loc[df_close.index[-1], "high"] = pos.take_profit + 2.0
+    df_close.loc[df_close.index[-1], "close"] = pos.take_profit + 1.0
+
+    with patch("src.run.send_telegram_message", side_effect=capture_tg):
+        code2 = run_main(
+            config_path="config/settings.yaml",
+            state_path=str(state_file),
+            learning_path=str(learning_file),
+            journal_path=str(journal_file),
+            halt_path=str(halt_file),
+            market_data_override={"SPY": df_close},
+        )
+    assert code2 == 0
+    state_after_close = load_state(state_file)
+    assert state_after_close.closed_trades_count == 1
+    assert state_after_close.total_realized_pnl > 0
+    close_msgs = [m for m in sent_messages if "إغلاق صفقة" in m]
+    assert len(close_msgs) == 1
+    assert "وقت الخروج الفعلي" in close_msgs[0]
+    assert "صافي النتيجة" in close_msgs[0]
+    assert "التطوير الذاتي" in close_msgs[0]
+
+
+def test_indicators_and_ai_committee_offline() -> None:
+    df = compute_indicators(_make_uptrend_df())
+    assert "adx" in df.columns
+    assert "volume_ratio" in df.columns
+    settings = load_settings("config/settings.yaml")
+    committee = MultiAgentCommittee(settings.ai_advisor)
+    assert isinstance(committee.has_llm, bool)

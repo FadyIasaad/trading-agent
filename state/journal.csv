@@ -1,1 +1,1 @@
-timestamp,date,symbol,tactic,event,regime,side,qty,price,stop_price,reason,fees,slippage,r_multiple,mae,mfe
+timestamp,date,symbol,tactic,event,regime,side,qty,price,stop_price,take_profit,expected_profit_pct,pnl_usd,pnl_pct,reason,fees,slippage,r_multiple,mae,mfe,confidence

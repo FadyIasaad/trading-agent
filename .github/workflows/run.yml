@@ -1,9 +1,12 @@
-name: Trading Agent Daily Run
+name: Trading Agent Run
 
 on:
   schedule:
-    - cron: "45 13 * * 1-5" # 09:45 ET during US summer time (EDT)
-    - cron: "45 14 * * 1-5" # 09:45 ET during US winter time (EST)
+    # Runs 4 times during US market hours (Mon-Fri) to catch setups & monitor exits
+    - cron: "45 14 * * 1-5" # ~09:45 EST / 10:45 EDT
+    - cron: "30 16 * * 1-5" # ~11:30 EST / 12:30 EDT
+    - cron: "30 18 * * 1-5" # ~13:30 EST / 14:30 EDT
+    - cron: "30 20 * * 1-5" # ~15:30 EST / 16:30 EDT (near market close)
   workflow_dispatch: {}
 
 concurrency:
@@ -36,10 +39,15 @@ jobs:
       - name: Run tests
         run: pytest -q
 
-      - name: Run Trading Agent (Phase 0 dry-run)
+      - name: Run Trading Agent v2.0
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          ALLOW_LIVE_TRADING: ${{ secrets.ALLOW_LIVE_TRADING }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: python -m src.run
 
       - name: Commit state updates if changed
@@ -50,7 +58,7 @@ jobs:
           git add state/
           if ! git diff --cached --quiet; then
             git pull --rebase
-            git commit -m "chore(state): update bot state"
+            git commit -m "chore(state): update bot state and learning memory"
             git push
           else
             echo "No state changes to commit."

@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "updated_at": "",
+  "strategies": {
+    "trend_following": {
+      "total_trades": 0,
+      "wins": 0,
+      "losses": 0,
+      "gross_profit": 0.0,
+      "gross_loss": 0.0,
+      "total_pnl": 0.0,
+      "r_multiples": [],
+      "weight": 1.0,
+      "disabled": false
+    },
+    "mean_reversion": {
+      "total_trades": 0,
+      "wins": 0,
+      "losses": 0,
+      "gross_profit": 0.0,
+      "gross_loss": 0.0,
+      "total_pnl": 0.0,
+      "r_multiples": [],
+      "weight": 1.0,
+      "disabled": false
+    },
+    "momentum_breakout": {
+      "total_trades": 0,
+      "wins": 0,
+      "losses": 0,
+      "gross_profit": 0.0,
+      "gross_loss": 0.0,
+      "total_pnl": 0.0,
+      "r_multiples": [],
+      "weight": 1.0,
+      "disabled": false
+    }
+  },
+  "recent_lessons": []
+}
