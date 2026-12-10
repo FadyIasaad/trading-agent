@@ -53,12 +53,17 @@ class PositionState(BaseModel):
     entry_time_utc: str
     entry_time_local: str
     entry_time_ny: str
-    planned_exit_date: str
-    max_hold_days: int = 15
+    planned_exit_date: str = ""
+    planned_exit_utc: str = ""
+    planned_exit_local: str = ""
+    max_hold_days: int = 1
+    max_hold_hours: int = 6
     highest_price: float = 0.0
     lowest_price: float = 0.0
     entry_reasons: list[str] = Field(default_factory=list)
     ai_note: str = ""
+    news_sentiment_label: str = ""
+    vix_level: Optional[float] = None
     order_id: str = ""
 
 
@@ -82,7 +87,7 @@ def load_state(
     path: str | Path = "state/state.json",
     initial_capital: float = 10000.0,
 ) -> BotState:
-    """Load and validate state/state.json, seamlessly migrating v1 state if needed."""
+    """Load and validate state/state.json, seamlessly migrating older schemas if needed."""
     state_path = Path(path)
     if not state_path.exists():
         return BotState(
@@ -94,7 +99,6 @@ def load_state(
     with state_path.open("r", encoding="utf-8") as handle:
         raw = json.load(handle)
 
-    # Migrate Phase 0 schema_version=1 cleanly
     if raw.get("schema_version", 1) == 1:
         raw["schema_version"] = 2
         if "cash" not in raw:
@@ -137,7 +141,6 @@ def append_journal_row(
     if not write_header:
         with path.open("r", encoding="utf-8", newline="") as handle:
             first_line = handle.readline().strip()
-        # Upgrade header if legacy Phase 0 empty journal exists
         if first_line and first_line != ",".join(JOURNAL_COLUMNS):
             with path.open("r", encoding="utf-8", newline="") as handle:
                 lines = handle.readlines()

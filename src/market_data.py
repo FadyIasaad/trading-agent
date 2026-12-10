@@ -1,4 +1,4 @@
-"""Market data fetching (Yahoo Finance & Alpaca) and technical indicator computation."""
+"""Market data fetching (Intraday 15m/1h, Daily MTF, Macro VIX) and technical indicators."""
 
 from __future__ import annotations
 
@@ -15,13 +15,24 @@ from src.logger import get_logger
 logger = get_logger(__name__)
 
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
-USER_AGENT = "Mozilla/5.0 (compatible; TradingAgent/2.0; +https://github.com/FadyIasaad/trading-agent)"
+USER_AGENT = "Mozilla/5.0 (compatible; TradingAgent/2.5; +https://github.com/FadyIasaad/trading-agent)"
+
+TIMEFRAME_TO_YAHOO = {
+    "15m": ("15m", "1mo"),
+    "1h": ("60m", "3mo"),
+    "1D": ("1d", "1y"),
+}
 
 
-def fetch_yahoo_daily_bars(symbol: str, range_period: str = "1y", timeout: int = 15) -> pd.DataFrame:
-    """Fetch daily OHLCV bars from Yahoo Finance chart API without extra dependencies."""
+def fetch_yahoo_bars(
+    symbol: str,
+    timeframe: str = "15m",
+    timeout: int = 15,
+) -> pd.DataFrame:
+    """Fetch OHLCV bars (15m, 1h, or 1D) from Yahoo Finance chart API."""
+    interval, range_period = TIMEFRAME_TO_YAHOO.get(timeframe, ("15m", "1mo"))
     url = YAHOO_CHART_URL.format(symbol=symbol)
-    params = {"range": range_period, "interval": "1d", "includePrePost": "false"}
+    params = {"range": range_period, "interval": interval, "includePrePost": "false"}
     headers = {"User-Agent": USER_AGENT}
 
     response = requests.get(url, params=params, headers=headers, timeout=timeout)
@@ -57,8 +68,8 @@ def fetch_yahoo_daily_bars(symbol: str, range_period: str = "1y", timeout: int =
     return df
 
 
-def fetch_alpaca_daily_bars(symbol: str, days: int = 365) -> pd.DataFrame:
-    """Fetch daily OHLCV bars from Alpaca Data API if alpaca-py and credentials are available."""
+def fetch_alpaca_bars(symbol: str, timeframe: str = "15m") -> pd.DataFrame:
+    """Fetch OHLCV bars from Alpaca Data API if alpaca-py and credentials are available."""
     api_key = os.getenv("ALPACA_API_KEY", "").strip()
     secret_key = os.getenv("ALPACA_SECRET_KEY", "").strip()
     if not api_key or not secret_key:
@@ -66,15 +77,17 @@ def fetch_alpaca_daily_bars(symbol: str, days: int = 365) -> pd.DataFrame:
 
     from alpaca.data.historical import StockHistoricalDataClient
     from alpaca.data.requests import StockBarsRequest
-    from alpaca.data.timeframe import TimeFrame
+    from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
+    tf_map = {
+        "15m": (TimeFrame(15, TimeFrameUnit.Minute), 25),
+        "1h": (TimeFrame.Hour, 60),
+        "1D": (TimeFrame.Day, 365),
+    }
+    alpaca_tf, lookback_days = tf_map.get(timeframe, (TimeFrame(15, TimeFrameUnit.Minute), 25))
     client = StockHistoricalDataClient(api_key=api_key, secret_key=secret_key)
-    start_dt = datetime.now(timezone.utc) - timedelta(days=days)
-    req = StockBarsRequest(
-        symbol_or_symbols=symbol,
-        timeframe=TimeFrame.Day,
-        start=start_dt,
-    )
+    start_dt = datetime.now(timezone.utc) - timedelta(days=lookback_days)
+    req = StockBarsRequest(symbol_or_symbols=symbol, timeframe=alpaca_tf, start=start_dt)
     bars = client.get_stock_bars(req).df
     if bars.empty:
         raise ValueError(f"No Alpaca bars returned for {symbol}")
@@ -96,19 +109,49 @@ def fetch_alpaca_daily_bars(symbol: str, days: int = 365) -> pd.DataFrame:
 def fetch_market_data(
     symbol: str,
     broker: str = "local_paper",
+    timeframe: str = "15m",
 ) -> Optional[pd.DataFrame]:
-    """Fetch daily OHLCV bars with automatic fallback to Yahoo Finance."""
+    """Fetch OHLCV bars for the configured timeframe with automatic fallback to Yahoo Finance."""
     if broker == "alpaca" and os.getenv("ALPACA_API_KEY") and os.getenv("ALPACA_SECRET_KEY"):
         try:
-            return fetch_alpaca_daily_bars(symbol)
+            return fetch_alpaca_bars(symbol, timeframe=timeframe)
         except Exception as exc:
             logger.warning("Alpaca data fetch failed for %s (%s); falling back to Yahoo.", symbol, exc)
 
     try:
-        return fetch_yahoo_daily_bars(symbol)
+        return fetch_yahoo_bars(symbol, timeframe=timeframe)
     except Exception as exc:
-        logger.error("Failed to fetch market data for %s: %s", symbol, exc)
+        logger.error("Failed to fetch market data for %s (%s): %s", symbol, timeframe, exc)
         return None
+
+
+def fetch_macro_vix() -> Optional[float]:
+    """Fetch latest CBOE Volatility Index (^VIX) level for Macro Risk Agent."""
+    try:
+        df = fetch_yahoo_bars("^VIX", timeframe="1D", timeout=10)
+        if df is not None and not df.empty:
+            return round(float(df.iloc[-1]["close"]), 2)
+    except Exception as exc:
+        logger.warning("Could not fetch ^VIX macro level: %s", exc)
+    return None
+
+
+def fetch_daily_trend_bias(symbol: str, broker: str = "local_paper") -> str:
+    """Return higher-timeframe daily bias ('BULLISH', 'BEARISH', or 'NEUTRAL') for MTF confluence."""
+    try:
+        df = fetch_market_data(symbol, broker=broker, timeframe="1D")
+        if df is None or len(df) < 50:
+            return "NEUTRAL"
+        close = float(df["close"].iloc[-1])
+        ema20 = float(df["close"].ewm(span=20, adjust=False).mean().iloc[-1])
+        ema50 = float(df["close"].ewm(span=50, adjust=False).mean().iloc[-1])
+        if close > ema20 and ema20 >= ema50 * 0.995:
+            return "BULLISH"
+        if close < ema20 and ema20 < ema50:
+            return "BEARISH"
+        return "NEUTRAL"
+    except Exception:
+        return "NEUTRAL"
 
 
 def compute_rsi(series: pd.Series, length: int = 14) -> pd.Series:
@@ -155,29 +198,26 @@ def compute_adx(df: pd.DataFrame, length: int = 14) -> tuple[pd.Series, pd.Serie
 
 def compute_indicators(
     df: pd.DataFrame,
-    ema_fast: int = 50,
-    ema_slow: int = 200,
-    donchian_len: int = 20,
+    ema_fast: int = 20,
+    ema_slow: int = 50,
+    donchian_len: int = 15,
     rsi_short_len: int = 2,
     sma_exit_len: int = 5,
-    roc_len: int = 10,
+    roc_len: int = 8,
 ) -> pd.DataFrame:
     """Enrich OHLCV DataFrame with multi-analysis technical indicators."""
     out = df.copy()
     close = out["close"]
 
-    # Trend indicators
     out["ema_20"] = close.ewm(span=20, adjust=False).mean()
     out["ema_fast"] = close.ewm(span=ema_fast, adjust=False).mean()
     out["ema_slow"] = close.ewm(span=ema_slow, adjust=False).mean()
     out["sma_exit"] = close.rolling(sma_exit_len, min_periods=1).mean()
     out["sma_20"] = close.rolling(20, min_periods=1).mean()
 
-    # Donchian breakout levels (shifted by 1 to avoid lookahead bias)
     out["donchian_high"] = out["high"].shift(1).rolling(donchian_len, min_periods=5).max()
     out["donchian_low"] = out["low"].shift(1).rolling(donchian_len, min_periods=5).min()
 
-    # Momentum & Oscillator indicators
     out["rsi_short"] = compute_rsi(close, rsi_short_len)
     out["rsi_14"] = compute_rsi(close, 14)
 
@@ -189,20 +229,17 @@ def compute_indicators(
 
     out["roc"] = close.pct_change(periods=roc_len).fillna(0.0) * 100.0
 
-    # Volatility & Bollinger Bands
     out["atr"] = compute_atr(out, 14)
     out["atr_pct"] = (out["atr"] / close.replace(0.0, np.nan)).fillna(0.0) * 100.0
     bb_std = close.rolling(20, min_periods=5).std().fillna(0.0)
     out["bb_upper"] = out["sma_20"] + 2.0 * bb_std
     out["bb_lower"] = out["sma_20"] - 2.0 * bb_std
 
-    # Regime strength (ADX)
     adx, plus_di, minus_di = compute_adx(out, 14)
     out["adx"] = adx
     out["plus_di"] = plus_di
     out["minus_di"] = minus_di
 
-    # Volume analysis
     vol_avg = out["volume"].rolling(20, min_periods=5).mean().replace(0.0, np.nan)
     out["volume_ratio"] = (out["volume"] / vol_avg).fillna(1.0)
 

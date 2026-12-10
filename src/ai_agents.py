@@ -1,4 +1,4 @@
-"""Multi-Agent AI Trading Committee (Technical, Risk/Regime, Self-Learning Critic, Manager)."""
+"""Multi-Agent AI Trading Committee (Technical, Macro/VIX Risk, News Sentiment, Self-Learning, Manager)."""
 
 from __future__ import annotations
 
@@ -6,13 +6,14 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Optional
 
 import requests
 
-from src.config import AIAdvisorConfig
+from src.config import AIAdvisorConfig, SpecializedAgentsConfig
 from src.logger import get_logger
-from src.strategies import REGIME_NAMES_AR, STRATEGY_NAMES_AR, TradeSignal
+from src.news_sentiment import NewsSentimentReport
+from src.strategies import MTF_NAMES_AR, REGIME_NAMES_AR, STRATEGY_NAMES_AR, TradeSignal
 
 logger = get_logger(__name__)
 
@@ -36,16 +37,22 @@ class CommitteeDecision:
 
 class MultiAgentCommittee:
     """
-    Coordinates 4 specialized AI agents to evaluate every trade signal and reflect on closed trades:
+    Coordinates 5 specialized AI agents to evaluate every fast trade signal and reflect on closed trades:
       1. Technical Analyst Agent (وكيل التحليل الفني)
-      2. Risk & Market Regime Agent (وكيل المخاطر وحالة السوق)
-      3. Self-Learning Critic Agent (وكيل التطوير الذاتي)
-      4. Portfolio Manager Judge Agent (وكيل مدير المحفظة)
+      2. Macro & VIX Risk Agent (وكيل المخاطر ومؤشر الخوف VIX)
+      3. Financial News Sentiment Agent (وكيل الأخبار ومشاعر السوق)
+      4. Self-Learning Critic Agent (وكيل التطوير الذاتي)
+      5. Portfolio Manager Judge Agent (وكيل مدير المحفظة)
     Uses Gemini or OpenAI LLM when API key is available, with deterministic multi-agent fallback.
     """
 
-    def __init__(self, config: AIAdvisorConfig) -> None:
+    def __init__(
+        self,
+        config: AIAdvisorConfig,
+        specialized_cfg: Optional[SpecializedAgentsConfig] = None,
+    ) -> None:
         self.config = config
+        self.specialized_cfg = specialized_cfg or SpecializedAgentsConfig()
         self.gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
         self.openai_key = os.getenv("OPENAI_API_KEY", "").strip()
 
@@ -65,90 +72,111 @@ class MultiAgentCommittee:
         strategy_stats: dict[str, Any],
         open_positions_count: int,
         max_open_positions: int,
+        news_report: Optional[NewsSentimentReport] = None,
+        vix_level: Optional[float] = None,
     ) -> CommitteeDecision:
-        """Built-in multi-agent voting logic that works reliably with zero external API keys."""
+        """Built-in 5-agent voting logic that works reliably with zero external API keys."""
         snap = signal.indicators_snapshot
         votes: list[AgentVote] = []
 
         # Agent 1: Technical Analyst
         rsi14 = snap.get("rsi_14", 50.0)
         vol_ratio = snap.get("volume_ratio", 1.0)
-        if signal.base_score >= 0.72 and rsi14 < 78:
+        if signal.base_score >= 0.70 and rsi14 < 78:
             tech_vote = AgentVote(
-                "وكيل التحليل الفني",
+                "التحليل الفني",
                 "APPROVE",
                 0.85,
-                f"توافق فني قوي (الزخم والاتجاه داعمان، سيولة {vol_ratio:.2f}x).",
+                f"توافق فني قوي (سيولة {vol_ratio:.2f}x).",
             )
         elif rsi14 >= 82:
             tech_vote = AgentVote(
-                "وكيل التحليل الفني",
+                "التحليل الفني",
                 "CAUTION",
                 0.45,
-                f"تشبع شرائي مرتفع (RSI={rsi14:.1f}) مما قد يسبب تصحيحاً مؤقتاً.",
+                f"تشبع شرائي مرتفع (RSI={rsi14:.1f}).",
             )
         else:
             tech_vote = AgentVote(
-                "وكيل التحليل الفني",
+                "التحليل الفني",
                 "APPROVE",
-                0.70,
-                "الإشارات الفنية إيجابية ومستوى الدخول مناسب.",
+                0.72,
+                "إشارة دخول سريعة مناسبة.",
             )
         votes.append(tech_vote)
 
-        # Agent 2: Risk & Regime Agent
-        atr_pct = snap.get("atr_pct", 1.5)
-        if signal.risk_reward_ratio >= 2.0 and atr_pct < 3.5:
+        # Agent 2: Macro & VIX Risk Agent
+        atr_pct = snap.get("atr_pct", 0.5)
+        if vix_level is not None and vix_level >= self.specialized_cfg.vix_panic_threshold:
             risk_vote = AgentVote(
-                "وكيل المخاطر",
-                "APPROVE",
-                0.85,
-                f"نسبة عائد لمخاطرة ممتازة (1:{signal.risk_reward_ratio:.2f}) وتقلب منضبط ({atr_pct:.1f}%).",
+                "المخاطر/VIX",
+                "REJECT",
+                0.25,
+                f"مؤشر الخوف VIX مرتفع جداً ({vix_level:.1f}) — وضع ذعر بالسوق.",
             )
-        elif atr_pct >= 4.0 or open_positions_count >= max_open_positions:
+        elif vix_level is not None and vix_level >= self.specialized_cfg.vix_caution_threshold:
             risk_vote = AgentVote(
-                "وكيل المخاطر",
+                "المخاطر/VIX",
+                "CAUTION",
+                0.55,
+                f"مؤشر الخوف VIX مرتفع نسبياً ({vix_level:.1f}).",
+            )
+        elif atr_pct >= 3.5 or open_positions_count >= max_open_positions:
+            risk_vote = AgentVote(
+                "المخاطر/VIX",
                 "REJECT",
                 0.30,
-                f"تقلب السوق مرتفع ({atr_pct:.1f}%) أو تم بلوغ الحد الأقصى للصفقات.",
+                "تقلب مرتفع أو اكتمال الحد الأقصى للصفقات.",
             )
         else:
+            vix_txt = f" | VIX={vix_level:.1f}" if vix_level is not None else ""
             risk_vote = AgentVote(
-                "وكيل المخاطر",
+                "المخاطر/VIX",
                 "APPROVE",
-                0.70,
-                f"مخاطرة محسوبة ({signal.risk_pct:.2f}%) وعائد متوقع ({signal.expected_profit_pct:.2f}%).",
+                0.82,
+                f"عائد/مخاطرة 1:{signal.risk_reward_ratio:.2f}{vix_txt}.",
             )
         votes.append(risk_vote)
 
-        # Agent 3: Self-Learning Critic Agent
+        # Agent 3: Financial News Sentiment Agent
+        if news_report is not None:
+            if news_report.score <= -0.45:
+                news_vote = AgentVote(
+                    "الأخبار",
+                    "REJECT",
+                    0.30,
+                    f"أخبار سلبية مؤثرة على {signal.symbol}.",
+                )
+            elif news_report.score < -0.15:
+                news_vote = AgentVote(
+                    "الأخبار",
+                    "CAUTION",
+                    0.55,
+                    "ميل إخباري سلبي خفيف.",
+                )
+            elif news_report.score >= 0.25:
+                news_vote = AgentVote(
+                    "الأخبار",
+                    "APPROVE",
+                    0.88,
+                    "الأخبار ومشاعر السوق إيجابية.",
+                )
+            else:
+                news_vote = AgentVote("الأخبار", "APPROVE", 0.72, "الأخبار محايدة ومستقرة.")
+            votes.append(news_vote)
+
+        # Agent 4: Self-Learning Critic Agent
         total_trades = int(strategy_stats.get("total_trades", 0))
         pf = float(strategy_stats.get("profit_factor", 1.0))
-        wr = float(strategy_stats.get("win_rate_pct", 0.0))
         if total_trades >= 3 and pf < 0.85:
-            learn_vote = AgentVote(
-                "وكيل التعلم الذاتي",
-                "CAUTION",
-                0.45,
-                f"أداء الاستراتيجية الأخير ضعيف (معامل ربح {pf:.2f})؛ يُفضل توخي الحذر.",
-            )
+            learn_vote = AgentVote("التعلم الذاتي", "CAUTION", 0.45, f"معامل الربح منخفض ({pf:.2f}).")
         elif total_trades >= 3 and pf >= 1.25:
-            learn_vote = AgentVote(
-                "وكيل التعلم الذاتي",
-                "APPROVE",
-                0.90,
-                f"سجل الاستراتيجية قوي (نسبة نجاح {wr:.0f}%، معامل ربح {pf:.2f}).",
-            )
+            learn_vote = AgentVote("التعلم الذاتي", "APPROVE", 0.90, f"سجل قوي (PF={pf:.2f}).")
         else:
-            learn_vote = AgentVote(
-                "وكيل التعلم الذاتي",
-                "APPROVE",
-                0.72,
-                "الاستراتيجية في مرحلة التقييم وبوزن متوازن.",
-            )
+            learn_vote = AgentVote("التعلم الذاتي", "APPROVE", 0.72, "أداء متوازن.")
         votes.append(learn_vote)
 
-        # Agent 4: Portfolio Manager Consensus
+        # Agent 5: Portfolio Manager Consensus
         rejects = sum(1 for v in votes if v.vote == "REJECT")
         cautions = sum(1 for v in votes if v.vote == "CAUTION")
         avg_agent_score = sum(v.score for v in votes) / len(votes)
@@ -160,8 +188,8 @@ class MultiAgentCommittee:
             for v in votes
         )
         summary = (
-            f"قرار لجنة الوكلاء ({vote_line}): "
-            f"{'موافقة على الدخول' if approved else 'تأجيل الصفقة لعدم اكتمال التوافق'}."
+            f"لجنة الوكلاء ({vote_line}): "
+            f"{'موافقة على الدخول السريع' if approved else 'تأجيل الصفقة لعدم اكتمال التوافق'}."
         )
         return CommitteeDecision(
             approved=approved,
@@ -226,31 +254,45 @@ class MultiAgentCommittee:
         recent_lessons: list[dict[str, Any]],
         open_positions_count: int,
         max_open_positions: int,
+        news_report: Optional[NewsSentimentReport] = None,
+        vix_level: Optional[float] = None,
     ) -> CommitteeDecision:
-        """Run the Multi-Agent AI Committee review on a candidate trade signal."""
+        """Run the Multi-Agent AI Committee review on a candidate fast trade signal."""
         base_decision = self._deterministic_committee(
-            signal, strategy_stats, open_positions_count, max_open_positions
+            signal,
+            strategy_stats,
+            open_positions_count,
+            max_open_positions,
+            news_report=news_report,
+            vix_level=vix_level,
         )
         if not self.has_llm:
             return base_decision
 
-        prompt = f"""أنت لجنة وكلاء ذكاء اصطناعي للتداول (AI Trading Agents Committee) تضم:
+        news_info = (
+            f"المشاعر: {news_report.label_ar} ({news_report.score}) | العناوين: {news_report.headlines}"
+            if news_report
+            else "غير متوفرة"
+        )
+        prompt = f"""أنت لجنة وكلاء ذكاء اصطناعي متخصصة في التداول السريع تضم:
 1) وكيل التحليل الفني
-2) وكيل إدارة المخاطر وحالة السوق
-3) وكيل التعلم الذاتي ومراجعة الدروس السابقة
-4) مدير المحفظة (اتخاذ القرار النهائي)
+2) وكيل المخاطر ومؤشر الخوف VIX
+3) وكيل الأخبار ومشاعر السوق المالية
+4) وكيل التعلم الذاتي
 
-قيّم فرصة التداول التالية وأعد النتيجة بصيغة JSON فقط بدون أي نص إضافي:
-- السهم: {signal.symbol}
-- الاستراتيجية: {STRATEGY_NAMES_AR.get(signal.strategy, signal.strategy)}
+قيّم فرصة التداول السريعة التالية وأعد JSON فقط بدون أي نص إضافي:
+- السهم: {signal.symbol} | الاستراتيجية: {STRATEGY_NAMES_AR.get(signal.strategy, signal.strategy)}
 - حالة السوق: {REGIME_NAMES_AR.get(signal.regime, signal.regime)}
-- سعر الدخول: {signal.entry_price} | وقف الخسارة: {signal.stop_loss} | الهدف: {signal.take_profit}
-- نسبة الربح المتوقعة: +{signal.expected_profit_pct}% | نسبة المخاطرة: -{signal.risk_pct}%
-- العائد/المخاطرة: 1:{signal.risk_reward_ratio}
-- المؤشرات الفنية: {json.dumps(signal.indicators_snapshot, ensure_ascii=False)}
-- أسباب الدخول الأولية: {json.dumps(signal.reasons_ar, ensure_ascii=False)}
+- الاتجاه اليومي (MTF): {MTF_NAMES_AR.get(signal.daily_bias, signal.daily_bias)}
+- مؤشر الخوف VIX: {vix_level if vix_level is not None else 'غير متاح'}
+- الأخبار ومشاعر السوق: {news_info}
+- سعر الدخول: {signal.entry_price} | الوقف: {signal.stop_loss} | الهدف: {signal.take_profit}
+- الربح المتوقع: +{signal.expected_profit_pct}% | المخاطرة: -{signal.risk_pct}% | R:R = 1:{signal.risk_reward_ratio}
+- المدة القصوى للصفقة: {signal.max_hold_hours} ساعات
+- المؤشرات: {json.dumps(signal.indicators_snapshot, ensure_ascii=False)}
+- أسباب الدخول: {json.dumps(signal.reasons_ar, ensure_ascii=False)}
 - إحصائيات الاستراتيجية: {json.dumps(strategy_stats, ensure_ascii=False)}
-- آخر الدروس المستفادة: {json.dumps(recent_lessons[-3:], ensure_ascii=False)}
+- آخر الدروس: {json.dumps(recent_lessons[-3:], ensure_ascii=False)}
 
 أعد JSON بهذا الشكل بالضبط:
 {{
@@ -258,8 +300,9 @@ class MultiAgentCommittee:
   "confidence_delta": 0.05,
   "technical_vote": "APPROVE",
   "risk_vote": "APPROVE",
+  "news_vote": "APPROVE",
   "learning_vote": "APPROVE",
-  "summary_ar": "ملخص واضح ومختصر بالعربية (جملتين كحد أقصى) يوضح رأي وكلاء الذكاء الاصطناعي في الصفقة."
+  "summary_ar": "ملخص واضح ومختصر بالعربية (جملتين كحد أقصى) يجمع رأي التحليل الفني والأخبار والمخاطر."
 }}
 """
         data = self._call_llm_json(prompt)
@@ -274,9 +317,10 @@ class MultiAgentCommittee:
         adjusted_conf = min(0.99, max(0.10, round(signal.confidence + delta, 4)))
 
         votes = [
-            AgentVote("وكيل التحليل الفني", str(data.get("technical_vote", "APPROVE")), adjusted_conf, ""),
-            AgentVote("وكيل المخاطر", str(data.get("risk_vote", "APPROVE")), adjusted_conf, ""),
-            AgentVote("وكيل التعلم الذاتي", str(data.get("learning_vote", "APPROVE")), adjusted_conf, ""),
+            AgentVote("التحليل الفني", str(data.get("technical_vote", "APPROVE")), adjusted_conf, ""),
+            AgentVote("المخاطر/VIX", str(data.get("risk_vote", "APPROVE")), adjusted_conf, ""),
+            AgentVote("الأخبار", str(data.get("news_vote", "APPROVE")), adjusted_conf, ""),
+            AgentVote("التعلم الذاتي", str(data.get("learning_vote", "APPROVE")), adjusted_conf, ""),
         ]
         summary_ar = str(data.get("summary_ar", "")).strip() or base_decision.summary_ar
         return CommitteeDecision(
@@ -304,18 +348,17 @@ class MultiAgentCommittee:
         if not self.has_llm:
             return ""
 
-        prompt = f"""أنت وكيل التطوير الذاتي (Self-Reflection AI Agent) في نظام تداول آلي.
+        prompt = f"""أنت وكيل التطوير الذاتي (Self-Reflection AI Agent) في نظام تداول سريع.
 أُغلقت الصفقة التالية للتو:
-- السهم: {symbol}
-- الاستراتيجية: {STRATEGY_NAMES_AR.get(strategy, strategy)}
+- السهم: {symbol} | الاستراتيجية: {STRATEGY_NAMES_AR.get(strategy, strategy)}
 - سعر الدخول: {entry_price} -> سعر الخروج: {exit_price}
 - النتيجة: {pnl_usd:+.2f}$ ({pnl_pct:+.2f}%) | مضاعف المخاطرة: {r_multiple:+.2f}R
 - سبب الإغلاق: {reason_ar}
-- أقصى ربح عائم خلال الصفقة (MFE): +{mfe_pct:.2f}% | أقصى تراجع عائم (MAE): -{mae_pct:.2f}%
+- أقصى ربح عائم (MFE): +{mfe_pct:.2f}% | أقصى تراجع عائم (MAE): -{mae_pct:.2f}%
 
-أعد JSON فقط يحتوي على درس عملي واحد مختصر بالعربية لتحسين الصفقات القادمة:
+أعد JSON فقط يحتوي على درس عملي واحد مختصر بالعربية لتحسين الصفقات السريعة القادمة:
 {{
-  "lesson_ar": "جملة أو جملتان عمليتان بالعربية توضح ماذا تعلم النظام من هذه الصفقة."
+  "lesson_ar": "جملة أو جملتان عمليتان بالعربية."
 }}
 """
         data = self._call_llm_json(prompt)

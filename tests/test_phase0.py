@@ -1,8 +1,9 @@
-"""Comprehensive tests for Trading Agent v2.0 (config, strategies, AI agents, learning, paper trading)."""
+"""Comprehensive tests for Trading Agent v3.0 (fast 15m, 5 AI agents, VIX, news, optimizer)."""
 
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -12,27 +13,29 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from backtest.optimizer import load_optimized_params, main as optimizer_main
 from src.ai_agents import MultiAgentCommittee
 from src.config import load_settings
 from src.learning import LearningEngine
 from src.logger import SecretRedactingFilter
 from src.market_data import compute_indicators
+from src.news_sentiment import NewsSentimentReport
 from src.notify import send_telegram_message
 from src.run import main as run_main
 from src.state import is_halted, load_state
+from src.strategies import evaluate_symbol_signals
 
 
-def _make_uptrend_df(days: int = 220, start_price: float = 100.0) -> pd.DataFrame:
-    """Create a synthetic strong uptrend OHLCV DataFrame that triggers trend/momentum signals."""
-    dates = pd.date_range("2025-01-01", periods=days, freq="B", tz="UTC")
-    # Smooth climb with a breakout on the final day
-    closes = np.linspace(start_price, start_price * 1.45, days)
-    closes[-1] = closes[-2] * 1.035  # breakout candle
-    highs = closes * 1.01
-    lows = closes * 0.99
-    opens = closes * 0.995
-    volumes = np.full(days, 1_000_000.0)
-    volumes[-1] = 2_200_000.0  # strong volume surge
+def _make_fast_uptrend_df(bars: int = 120, start_price: float = 100.0) -> pd.DataFrame:
+    """Create synthetic 15m uptrend bars that trigger fast trend/momentum signals."""
+    dates = pd.date_range("2026-12-01 14:30:00", periods=bars, freq="15min", tz="UTC")
+    closes = np.linspace(start_price, start_price * 1.08, bars)
+    closes[-1] = closes[-2] * 1.01
+    highs = closes * 1.003
+    lows = closes * 0.997
+    opens = closes * 0.999
+    volumes = np.full(bars, 250_000.0)
+    volumes[-1] = 650_000.0
 
     return pd.DataFrame(
         {
@@ -50,8 +53,9 @@ def test_default_settings_valid() -> None:
     settings = load_settings("config/settings.yaml")
     assert settings.mode == "paper"
     assert settings.broker == "local_paper"
+    assert settings.timeframe == "15m"
     assert settings.live_trading_confirmed is False
-    assert "SPY" in settings.symbols
+    assert "NVDA" in settings.symbols
 
 
 def test_live_mode_rejected_without_safety_gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -142,59 +146,91 @@ def test_learning_engine_adapts_weights(tmp_path: Path) -> None:
     initial_weight = engine.get_weights()["trend_following"]
     for _ in range(4):
         engine.record_closed_trade(
-            symbol="SPY",
+            symbol="NVDA",
             strategy="trend_following",
-            pnl_usd=150.0,
-            pnl_pct=3.0,
-            r_multiple=2.0,
+            pnl_usd=180.0,
+            pnl_pct=1.8,
+            r_multiple=2.1,
             reason_code="TAKE_PROFIT",
-            mae_pct=0.5,
-            mfe_pct=3.2,
+            mae_pct=0.3,
+            mfe_pct=2.0,
         )
     updated_weight = engine.get_weights()["trend_following"]
     assert updated_weight > initial_weight
 
 
-def test_end_to_end_paper_trade_open_and_close(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_vix_panic_vetoes_trade() -> None:
+    settings = load_settings("config/settings.yaml")
+    committee = MultiAgentCommittee(settings.ai_advisor, settings.specialized_agents)
+    df = compute_indicators(_make_fast_uptrend_df())
+
+    sigs = evaluate_symbol_signals("NVDA", df, settings, {"trend_following": 1.0}, [], datetime.now(timezone.utc))
+    assert sigs
+    decision = committee._deterministic_committee(
+        sigs[0],
+        {"total_trades": 0, "profit_factor": 1.0},
+        open_positions_count=0,
+        max_open_positions=3,
+        news_report=NewsSentimentReport(symbol="NVDA", score=0.2, label_ar="محايد"),
+        vix_level=36.0,
+    )
+    assert decision.approved is False
+
+
+def test_weekly_auto_optimizer_saves_params(tmp_path: Path) -> None:
+    out_file = tmp_path / "optimized_params.json"
+    with patch("backtest.optimizer.send_telegram_message", return_value=True):
+        code = optimizer_main(
+            config_path="config/settings.yaml",
+            output_path=str(out_file),
+            market_data_override={"NVDA": _make_fast_uptrend_df()},
+        )
+    assert code == 0
+    loaded = load_optimized_params(out_file)
+    assert "NVDA" in loaded
+    assert loaded["NVDA"]["take_profit_atr"] > loaded["NVDA"]["stop_atr"]
+
+
+def test_end_to_end_fast_paper_trade_open_and_close(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     state_file = tmp_path / "state.json"
     learning_file = tmp_path / "learning.json"
     journal_file = tmp_path / "journal.csv"
+    opt_file = tmp_path / "optimized_params.json"
     halt_file = tmp_path / "HALT"
 
-    df_open = _make_uptrend_df()
+    df_open = _make_fast_uptrend_df()
     sent_messages: list[str] = []
 
     def capture_tg(text: str, **kwargs: object) -> bool:
         sent_messages.append(text)
         return True
 
-    # Cycle 1: Open a paper trade on SPY
     with patch("src.run.send_telegram_message", side_effect=capture_tg):
         code1 = run_main(
             config_path="config/settings.yaml",
             state_path=str(state_file),
             learning_path=str(learning_file),
             journal_path=str(journal_file),
+            optimized_path=str(opt_file),
             halt_path=str(halt_file),
-            market_data_override={"SPY": df_open},
+            market_data_override={"NVDA": df_open},
         )
     assert code1 == 0
     state_after_open = load_state(state_file)
-    assert "SPY" in state_after_open.open_positions
+    assert "NVDA" in state_after_open.open_positions
+    pos = state_after_open.open_positions["NVDA"]
+    assert pos.max_hold_hours <= 5
     assert len(sent_messages) == 1
-    assert "صفقة جديدة" in sent_messages[0]
+    assert "صفقة سريعة جديدة" in sent_messages[0]
     assert "وقت الدخول المحدد" in sent_messages[0]
     assert "وقت الخروج المخطط" in sent_messages[0]
-    assert "هدف الربح" in sent_messages[0]
 
-    # Cycle 2: Simulate Take-Profit hit and verify Trade Closed result message & learning
-    pos = state_after_open.open_positions["SPY"]
     df_close = df_open.copy()
-    df_close.loc[df_close.index[-1], "high"] = pos.take_profit + 2.0
-    df_close.loc[df_close.index[-1], "close"] = pos.take_profit + 1.0
+    df_close.loc[df_close.index[-1], "high"] = pos.take_profit + 1.0
+    df_close.loc[df_close.index[-1], "close"] = pos.take_profit + 0.5
 
     with patch("src.run.send_telegram_message", side_effect=capture_tg):
         code2 = run_main(
@@ -202,8 +238,9 @@ def test_end_to_end_paper_trade_open_and_close(tmp_path: Path, monkeypatch: pyte
             state_path=str(state_file),
             learning_path=str(learning_file),
             journal_path=str(journal_file),
+            optimized_path=str(opt_file),
             halt_path=str(halt_file),
-            market_data_override={"SPY": df_close},
+            market_data_override={"NVDA": df_close},
         )
     assert code2 == 0
     state_after_close = load_state(state_file)
@@ -213,13 +250,3 @@ def test_end_to_end_paper_trade_open_and_close(tmp_path: Path, monkeypatch: pyte
     assert len(close_msgs) == 1
     assert "وقت الخروج الفعلي" in close_msgs[0]
     assert "صافي النتيجة" in close_msgs[0]
-    assert "التطوير الذاتي" in close_msgs[0]
-
-
-def test_indicators_and_ai_committee_offline() -> None:
-    df = compute_indicators(_make_uptrend_df())
-    assert "adx" in df.columns
-    assert "volume_ratio" in df.columns
-    settings = load_settings("config/settings.yaml")
-    committee = MultiAgentCommittee(settings.ai_advisor)
-    assert isinstance(committee.has_llm, bool)

@@ -1,18 +1,26 @@
-"""Main Trading Agent v2.0 runner: multi-analysis, AI agents committee, self-learning, paper & live."""
+"""Main Trading Agent v3.0 runner: fast high-potential trading + 5 AI agents + Auto-Optimizer."""
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from backtest.optimizer import load_optimized_params
 from src.ai_agents import MultiAgentCommittee
 from src.broker import build_broker
 from src.config import load_settings
 from src.learning import LearningEngine
 from src.logger import get_logger
-from src.market_data import compute_indicators, fetch_market_data
+from src.market_data import (
+    compute_indicators,
+    fetch_daily_trend_bias,
+    fetch_macro_vix,
+    fetch_market_data,
+)
+from src.news_sentiment import NewsSentimentReport, fetch_news_sentiment
 from src.notify import (
     format_status_summary_message,
     format_trade_closed_message,
@@ -39,11 +47,12 @@ def main(
     state_path: str = "state/state.json",
     learning_path: str = "state/learning.json",
     journal_path: str = "state/journal.csv",
+    optimized_path: str = "state/optimized_params.json",
     halt_path: str = "state/HALT",
     market_data_override: dict[str, pd.DataFrame] | None = None,
 ) -> int:
-    """Execute one full trading cycle: manage exits, scan entries, learn, and report to Telegram."""
-    logger.info("Starting Trading Agent v2.0 cycle.")
+    """Execute one fast trading cycle: manage exits, scan setups, consult 5 AI agents, learn."""
+    logger.info("Starting Trading Agent v3.0 fast cycle.")
     settings = load_settings(config_path)
 
     display_tz = ZoneInfo(settings.timezone_display)
@@ -67,15 +76,20 @@ def main(
 
     state = load_state(state_path, initial_capital=settings.initial_capital)
     learning = LearningEngine(settings.learning, path=learning_path)
-    committee = MultiAgentCommittee(settings.ai_advisor)
+    committee = MultiAgentCommittee(settings.ai_advisor, settings.specialized_agents)
     broker = build_broker(settings)
+    optimized_params = load_optimized_params(optimized_path)
 
-    # Reset daily PnL tracker on a new trading day
     if state.daily_pnl_date != today_ny:
         state.daily_pnl_date = today_ny
         state.daily_pnl_marker = 0.0
 
-    # 1. Fetch & enrich market data for all symbols (plus any held symbol not in config list)
+    vix_level = None
+    if market_data_override is None and settings.specialized_agents.enable_macro_vix:
+        vix_level = fetch_macro_vix()
+        logger.info("Macro VIX level: %s", vix_level)
+
+    # 1. Fetch & enrich market data for configured fast timeframe
     all_symbols = list(dict.fromkeys(settings.symbols + list(state.open_positions.keys())))
     enriched_data: dict[str, pd.DataFrame] = {}
     latest_prices: dict[str, float] = {}
@@ -84,7 +98,7 @@ def main(
         raw_df = (
             market_data_override.get(sym)
             if market_data_override is not None
-            else fetch_market_data(sym, broker=settings.broker)
+            else fetch_market_data(sym, broker=settings.broker, timeframe=settings.timeframe)
         )
         if raw_df is None or len(raw_df) < 30:
             logger.warning("Skipping %s: insufficient market data.", sym)
@@ -112,7 +126,7 @@ def main(
             send_telegram_message(msg)
         return 1
 
-    # 2. Manage Open Positions (Check Exits, Trailing Stops, and Record Results)
+    # 2. Manage Open Positions (Fast Exit Evaluation)
     closed_count = 0
     for sym in list(state.open_positions.keys()):
         pos = state.open_positions[sym]
@@ -124,7 +138,7 @@ def main(
         pos.highest_price = max(pos.highest_price or pos.entry_price, float(bar["high"]))
         pos.lowest_price = min(pos.lowest_price or pos.entry_price, float(bar["low"]))
 
-        decision = evaluate_exit(pos, df, settings, today_ny)
+        decision = evaluate_exit(pos, df, settings, now_utc)
         if decision.updated_trailing_stop is not None:
             pos.trailing_stop = decision.updated_trailing_stop
 
@@ -152,11 +166,9 @@ def main(
             del state.open_positions[sym]
             closed_count += 1
 
-            # Refresh equity
             state.equity, state.cash = broker.get_account_equity_and_cash(state, latest_prices)
             state.peak_equity = max(state.peak_equity, state.equity)
 
-            # AI Reflection + Quantitative Self-Learning
             ai_lesson = committee.reflect_on_closed_trade(
                 symbol=sym,
                 strategy=pos.strategy,
@@ -241,7 +253,7 @@ def main(
         save_state(state, state_path)
         return 0
 
-    # 4. Scan for New High-Potential Opportunities Across All Strategies
+    # 4. Scan for Fast High-Potential Opportunities
     opened_count = 0
     weights = learning.get_weights()
     disabled = learning.get_disabled_strategies()
@@ -252,23 +264,37 @@ def main(
         for sym in settings.symbols:
             if sym in state.open_positions or sym not in enriched_data:
                 continue
+            daily_bias = "NEUTRAL"
+            if (
+                market_data_override is None
+                and settings.specialized_agents.enable_mtf_filter
+                and settings.timeframe != "1D"
+            ):
+                daily_bias = fetch_daily_trend_bias(sym, broker=settings.broker)
+
             sym_signals = evaluate_symbol_signals(
                 symbol=sym,
                 df=enriched_data[sym],
                 settings=settings,
                 strategy_weights=weights,
                 disabled_strategies=disabled,
-                now_ny=now_ny_dt,
+                now_utc=now_utc,
+                daily_bias=daily_bias,
+                optimized_symbol_params=optimized_params.get(sym),
             )
             if sym_signals:
-                # Best strategy signal for this symbol
                 candidates.append(sym_signals[0])
 
-        candidates.sort(key=lambda s: s.confidence, reverse=True)
+        # Prioritize highest profit potential * confidence
+        candidates.sort(key=lambda s: s.confidence * (1.0 + s.expected_profit_pct / 10.0), reverse=True)
 
         for sig in candidates:
             if len(state.open_positions) >= settings.risk.max_open_positions:
                 break
+
+            news_report: NewsSentimentReport | None = None
+            if market_data_override is None and settings.specialized_agents.enable_news_sentiment:
+                news_report = fetch_news_sentiment(sig.symbol)
 
             strat_stats = learning.get_strategy_summary(sig.strategy)
             decision = committee.review_signal(
@@ -277,6 +303,8 @@ def main(
                 recent_lessons=learning.memory.recent_lessons,
                 open_positions_count=len(state.open_positions),
                 max_open_positions=settings.risk.max_open_positions,
+                news_report=news_report,
+                vix_level=vix_level,
             )
             if not decision.approved:
                 logger.info("AI Committee vetoed %s (%s): %s", sig.symbol, sig.strategy, decision.summary_ar)
@@ -291,7 +319,6 @@ def main(
                 current_open_risk_usd=current_open_risk(state),
             )
             if qty <= 0:
-                logger.info("Skipping %s: calculated position size is 0.", sig.symbol)
                 continue
 
             fill = broker.submit_buy(sig.symbol, qty, sig.entry_price)
@@ -315,12 +342,16 @@ def main(
                 entry_time_utc=now_utc.isoformat(),
                 entry_time_local=now_local_str,
                 entry_time_ny=now_ny_str,
-                planned_exit_date=sig.planned_exit_date,
-                max_hold_days=sig.max_hold_days,
+                planned_exit_date=sig.planned_exit_utc[:10],
+                planned_exit_utc=sig.planned_exit_utc,
+                planned_exit_local=sig.planned_exit_local,
+                max_hold_hours=sig.max_hold_hours,
                 highest_price=fill.fill_price,
                 lowest_price=fill.fill_price,
                 entry_reasons=sig.reasons_ar,
                 ai_note=decision.summary_ar,
+                news_sentiment_label=news_report.label_ar if news_report else "",
+                vix_level=vix_level,
                 order_id=fill.order_id,
             )
             state.open_positions[sig.symbol] = pos
@@ -362,21 +393,28 @@ def main(
                     broker=settings.broker,
                     equity=state.equity,
                     ai_summary=decision.summary_ar,
+                    timeframe=settings.timeframe,
+                    used_llm=decision.used_llm,
                 )
                 send_telegram_message(open_msg)
 
-    # 5. Persist State & Send Clean Summary if No Trade Alerts Were Sent
+    # 5. Persist State & Send Clean Summary
     state.last_run_date = today_ny
     state.last_run_timestamp = now_utc.isoformat()
     save_state(state, state_path)
 
-    if (
+    is_manual_run = os.getenv("GITHUB_EVENT_NAME", "") == "workflow_dispatch"
+    is_eod_window = now_ny_dt.hour >= 15 and now_ny_dt.minute >= 30
+    should_send_summary = (
         settings.alerts.telegram_enabled
         and opened_count == 0
         and closed_count == 0
         and settings.alerts.send_no_trade_summary
-    ):
-        note = risk_note or "لم تتوفر فرصة تستوفي شروط الثقة والعائد/المخاطرة حالياً."
+        and (not settings.alerts.quiet_intraday_no_trade or is_manual_run or is_eod_window)
+    )
+
+    if should_send_summary:
+        note = risk_note or "لم تتوفر فرصة سريعة تستوفي شروط الثقة والعائد/المخاطرة حالياً."
         summary_msg = format_status_summary_message(
             state=state,
             latest_prices=latest_prices,
@@ -389,11 +427,13 @@ def main(
             mode=settings.mode,
             broker=settings.broker,
             note_ar=note,
+            vix_level=vix_level,
+            llm_active=committee.has_llm,
         )
         send_telegram_message(summary_msg)
 
     logger.info(
-        "Cycle complete: scanned=%d, opened=%d, closed=%d, equity=%.2f",
+        "Fast cycle complete: scanned=%d, opened=%d, closed=%d, equity=%.2f",
         len(enriched_data),
         opened_count,
         closed_count,

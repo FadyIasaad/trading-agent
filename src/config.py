@@ -28,18 +28,18 @@ class ExecutionConfig(BaseModel):
     max_gap_atr: float = Field(gt=0.0, le=5.0)
     max_slippage_pct: float = Field(gt=0.0, le=2.0)
     entry_order_type: Literal["limit", "market"] = "limit"
-    simulated_slippage_bps: float = Field(default=5.0, ge=0.0, le=50.0)
+    simulated_slippage_bps: float = Field(default=3.0, ge=0.0, le=50.0)
     simulated_fee_pct: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
 class TrendParams(BaseModel):
     ema_fast: int = Field(ge=5)
-    ema_slow: int = Field(ge=20)
+    ema_slow: int = Field(ge=15)
     donchian: int = Field(ge=5)
     stop_atr: float = Field(gt=0.0)
-    take_profit_atr: float = Field(default=4.5, gt=0.0)
+    take_profit_atr: float = Field(default=2.8, gt=0.0)
     trail_atr: float = Field(gt=0.0)
-    time_stop_days: int = Field(default=20, ge=1)
+    max_hold_hours: int = Field(default=6, ge=1)
 
 
 class MeanRevParams(BaseModel):
@@ -48,18 +48,18 @@ class MeanRevParams(BaseModel):
     rsi_exit: float = Field(gt=50.0, lt=100.0)
     sma_exit: int = Field(ge=2)
     stop_atr: float = Field(gt=0.0)
-    take_profit_atr: float = Field(default=3.2, gt=0.0)
-    time_stop_days: int = Field(ge=1)
+    take_profit_atr: float = Field(default=2.3, gt=0.0)
+    max_hold_hours: int = Field(default=4, ge=1)
 
 
 class MomentumParams(BaseModel):
-    roc_len: int = Field(default=10, ge=3)
-    min_roc_pct: float = Field(default=2.0, gt=0.0)
+    roc_len: int = Field(default=8, ge=3)
+    min_roc_pct: float = Field(default=0.45, gt=0.0)
     volume_surge_ratio: float = Field(default=1.25, gt=0.5)
-    stop_atr: float = Field(default=2.0, gt=0.0)
-    take_profit_atr: float = Field(default=4.0, gt=0.0)
-    trail_atr: float = Field(default=2.5, gt=0.0)
-    time_stop_days: int = Field(default=15, ge=1)
+    stop_atr: float = Field(default=1.4, gt=0.0)
+    take_profit_atr: float = Field(default=2.6, gt=0.0)
+    trail_atr: float = Field(default=1.7, gt=0.0)
+    max_hold_hours: int = Field(default=5, ge=1)
 
 
 class StrategiesConfig(BaseModel):
@@ -68,6 +68,14 @@ class StrategiesConfig(BaseModel):
     trend: TrendParams
     meanrev: MeanRevParams
     momentum: MomentumParams = Field(default_factory=MomentumParams)
+
+
+class SpecializedAgentsConfig(BaseModel):
+    enable_news_sentiment: bool = True
+    enable_macro_vix: bool = True
+    enable_mtf_filter: bool = True
+    vix_caution_threshold: float = Field(default=24.0, gt=10.0)
+    vix_panic_threshold: float = Field(default=32.0, gt=15.0)
 
 
 class LearningConfig(BaseModel):
@@ -104,6 +112,7 @@ class AlertsConfig(BaseModel):
     telegram_enabled: bool = True
     language: Literal["ar", "en"] = "ar"
     send_no_trade_summary: bool = True
+    quiet_intraday_no_trade: bool = True
 
 
 class Settings(BaseModel):
@@ -113,11 +122,12 @@ class Settings(BaseModel):
     initial_capital: float = Field(default=10000.0, gt=0.0)
     timezone_display: str = "Africa/Cairo"
     symbols: list[str] = Field(min_length=1)
-    timeframe: Literal["1D"] = "1D"
+    timeframe: Literal["15m", "1h", "1D"] = "15m"
     schedule: ScheduleConfig
     risk: RiskConfig
     execution: ExecutionConfig
     strategies: StrategiesConfig
+    specialized_agents: SpecializedAgentsConfig = Field(default_factory=SpecializedAgentsConfig)
     learning: LearningConfig = Field(default_factory=LearningConfig)
     ai_advisor: AIAdvisorConfig = Field(default_factory=AIAdvisorConfig)
     backtest: BacktestConfig

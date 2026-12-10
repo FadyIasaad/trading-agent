@@ -1,4 +1,4 @@
-# Trading Agent v2.0 Configuration
+# Trading Agent v3.0 FINAL — Short-Term High-Potential Trading + 5 AI Agents + Auto-Optimizer
 # ------------------------------------------------------------------
 # للتحويل من التداول التجريبي (paper) إلى التداول الفعلي (live):
 # 1) غيّر mode إلى "live"
@@ -12,11 +12,12 @@ live_trading_confirmed: false
 initial_capital: 10000.0
 timezone_display: Africa/Cairo
 
-symbols: [SPY, GLD, TLT, XLE, EFA, IWM]
-timeframe: 1D
+# أسهم وصناديق عالية السيولة والحركة السعرية لصفقات قصيرة ذات بوتنشل ربح مرتفع
+symbols: [NVDA, TSLA, AMD, META, QQQ, SPY, IWM, XLE]
+timeframe: 15m # صفقات سريعة على فريم 15 دقيقة (مدة 2 إلى 6 ساعات)
 
 schedule:
-  min_minutes_after_open: 10
+  min_minutes_after_open: 5
   max_minutes_after_open: 390
 
 risk:
@@ -31,36 +32,43 @@ execution:
   max_gap_atr: 1.5
   max_slippage_pct: 0.2
   entry_order_type: limit
-  simulated_slippage_bps: 5.0
+  simulated_slippage_bps: 3.0
   simulated_fee_pct: 0.0
 
 strategies:
   regime_adx_threshold: 20
   min_confidence_score: 0.58
   trend:
-    ema_fast: 50
-    ema_slow: 200
-    donchian: 20
-    stop_atr: 2.0
-    take_profit_atr: 4.5
-    trail_atr: 2.5
-    time_stop_days: 20
+    ema_fast: 20
+    ema_slow: 50
+    donchian: 15
+    stop_atr: 1.4
+    take_profit_atr: 2.8
+    trail_atr: 1.7
+    max_hold_hours: 5
   meanrev:
     rsi_len: 2
     rsi_entry: 15
     rsi_exit: 70
     sma_exit: 5
-    stop_atr: 1.8
-    take_profit_atr: 3.2
-    time_stop_days: 7
+    stop_atr: 1.2
+    take_profit_atr: 2.4
+    max_hold_hours: 4
   momentum:
-    roc_len: 10
-    min_roc_pct: 2.0
+    roc_len: 8
+    min_roc_pct: 0.55
     volume_surge_ratio: 1.25
-    stop_atr: 2.0
-    take_profit_atr: 4.0
-    trail_atr: 2.5
-    time_stop_days: 15
+    stop_atr: 1.3
+    take_profit_atr: 2.8
+    trail_atr: 1.6
+    max_hold_hours: 5
+
+specialized_agents:
+  enable_news_sentiment: true
+  enable_macro_vix: true
+  enable_mtf_filter: true
+  vix_caution_threshold: 24.0
+  vix_panic_threshold: 32.0
 
 learning:
   enabled: true
@@ -71,17 +79,17 @@ learning:
   min_profit_factor: 0.75
 
 ai_advisor:
-  enabled: true # يعمل تلقائياً إذا أضفت GEMINI_API_KEY أو OPENAI_API_KEY في Secrets وإلا يعتمد على التحليل الكمي
-  provider: gemini # "gemini" أو "openai"
+  enabled: true # يعمل عبر GEMINI_API_KEY تلقائياً بمجرد إضافته في GitHub Secrets
+  provider: gemini
   model: gemini-2.5-flash
   allow_ai_veto: true
   timeout_seconds: 15
 
 backtest:
-  years: 10
+  years: 5
   slippage_bps_per_side: 5
   cost_safety_multiplier: 1.5
-  holdout_months: 24
+  holdout_months: 12
 
 throttle:
   window_trades: 20
@@ -92,3 +100,4 @@ alerts:
   telegram_enabled: true
   language: ar
   send_no_trade_summary: true
+  quiet_intraday_no_trade: true
