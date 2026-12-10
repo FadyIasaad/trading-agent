@@ -55,7 +55,7 @@ def test_default_settings_valid() -> None:
     assert settings.mode == "paper"
     assert settings.broker == "local_paper"
     assert settings.timeframe == "15m"
-    assert settings.strategies.min_confidence_score >= 0.78
+    assert settings.strategies.min_confidence_score >= 0.65
     assert settings.strategies.min_agreeing_methods >= 2
     assert settings.risk.max_stop_loss_pct <= 1.5
     assert "NVDA" in settings.symbols

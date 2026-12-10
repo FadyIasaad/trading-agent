@@ -39,7 +39,7 @@ execution:
 
 strategies:
   regime_adx_threshold: 20
-  min_confidence_score: 0.78 # وضع القناص (Sniper Mode): لا يدخل إلا الفرص القوية جداً
+  min_confidence_score: 0.68 # وضع القناص (Sniper Mode): لا يدخل إلا الفرص القوية جداً
   min_agreeing_methods: 2 # يشترط توافق طريقتين مستقلتين على الأقل من طرق التحليل الفني
   trend:
     ema_fast: 20
