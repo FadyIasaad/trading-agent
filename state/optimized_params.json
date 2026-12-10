@@ -1,69 +1,757 @@
 {
-  "updated_at": "2026-12-10T15:01:07.690728+00:00",
+  "updated_at": "2026-12-10T15:44:09.714192+00:00",
   "symbols": {
-    "NVDA": {
+    "DIA": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.0,
+      "trades": 63,
+      "win_rate": 33.3,
+      "profit_factor": 0.88,
+      "total_return_pct": -1.47
+    },
+    "QQQ": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 2.6,
+      "trades": 40,
+      "win_rate": 45.0,
+      "profit_factor": 1.05,
+      "total_return_pct": 1.02
+    },
+    "USO": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.0,
+      "trades": 60,
+      "win_rate": 35.0,
+      "profit_factor": 0.98,
+      "total_return_pct": -0.51
+    },
+    "SPY": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 39,
+      "win_rate": 35.9,
+      "profit_factor": 0.96,
+      "total_return_pct": -0.57
+    },
+    "GLD": {
       "stop_atr": 1.4,
       "take_profit_atr": 2.0,
-      "trades": 38,
-      "win_rate": 39.5,
-      "profit_factor": 0.82,
-      "total_return_pct": -6.54
+      "trades": 50,
+      "win_rate": 34.0,
+      "profit_factor": 0.69,
+      "total_return_pct": -4.7
+    },
+    "IWM": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 2.0,
+      "trades": 49,
+      "win_rate": 36.7,
+      "profit_factor": 0.85,
+      "total_return_pct": -2.04
+    },
+    "XLI": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 41,
+      "win_rate": 29.3,
+      "profit_factor": 0.88,
+      "total_return_pct": -1.63
+    },
+    "XLE": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 35,
+      "win_rate": 28.6,
+      "profit_factor": 0.62,
+      "total_return_pct": -5.62
+    },
+    "XLK": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.0,
+      "trades": 48,
+      "win_rate": 39.6,
+      "profit_factor": 0.93,
+      "total_return_pct": -1.66
+    },
+    "XLV": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 50,
+      "win_rate": 24.0,
+      "profit_factor": 0.58,
+      "total_return_pct": -5.54
+    },
+    "XLF": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.6,
+      "trades": 50,
+      "win_rate": 26.0,
+      "profit_factor": 0.69,
+      "total_return_pct": -3.46
+    },
+    "SLV": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 44,
+      "win_rate": 25.0,
+      "profit_factor": 0.99,
+      "total_return_pct": -0.36
+    },
+    "AAPL": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 42,
+      "win_rate": 33.3,
+      "profit_factor": 0.88,
+      "total_return_pct": -1.82
+    },
+    "AMD": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 32,
+      "win_rate": 53.1,
+      "profit_factor": 1.13,
+      "total_return_pct": 5.92
+    },
+    "MSFT": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 49,
+      "win_rate": 20.4,
+      "profit_factor": 0.54,
+      "total_return_pct": -11.26
     },
     "TSLA": {
       "stop_atr": 1.4,
       "take_profit_atr": 3.2,
       "trades": 38,
-      "win_rate": 34.2,
-      "profit_factor": 1.16,
-      "total_return_pct": 3.95
+      "win_rate": 31.6,
+      "profit_factor": 1.09,
+      "total_return_pct": 2.29
     },
-    "AMD": {
-      "stop_atr": 1.8,
+    "NVDA": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 2.0,
+      "trades": 39,
+      "win_rate": 38.5,
+      "profit_factor": 0.79,
+      "total_return_pct": -7.88
+    },
+    "AVGO": {
+      "stop_atr": 1.4,
       "take_profit_atr": 3.2,
-      "trades": 31,
-      "win_rate": 54.8,
-      "profit_factor": 1.22,
-      "total_return_pct": 9.02
+      "trades": 39,
+      "win_rate": 41.0,
+      "profit_factor": 1.09,
+      "total_return_pct": 2.84
+    },
+    "GOOGL": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 44,
+      "win_rate": 27.3,
+      "profit_factor": 0.96,
+      "total_return_pct": -0.87
     },
     "META": {
       "stop_atr": 1.1,
       "take_profit_atr": 2.0,
-      "trades": 52,
-      "win_rate": 40.4,
-      "profit_factor": 1.22,
-      "total_return_pct": 5.02
+      "trades": 53,
+      "win_rate": 37.7,
+      "profit_factor": 1.15,
+      "total_return_pct": 3.52
     },
-    "QQQ": {
+    "NFLX": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 53,
+      "win_rate": 22.6,
+      "profit_factor": 0.74,
+      "total_return_pct": -6.52
+    },
+    "CRM": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.6,
+      "trades": 51,
+      "win_rate": 23.5,
+      "profit_factor": 0.74,
+      "total_return_pct": -8.36
+    },
+    "TLT": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 2.6,
+      "trades": 41,
+      "win_rate": 46.3,
+      "profit_factor": 1.21,
+      "total_return_pct": 1.08
+    },
+    "AMZN": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 2.0,
+      "trades": 43,
+      "win_rate": 48.8,
+      "profit_factor": 1.24,
+      "total_return_pct": 4.48
+    },
+    "ADBE": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 40,
+      "win_rate": 27.5,
+      "profit_factor": 0.51,
+      "total_return_pct": -13.2
+    },
+    "ORCL": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 44,
+      "win_rate": 22.7,
+      "profit_factor": 0.81,
+      "total_return_pct": -7.42
+    },
+    "MU": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 39,
+      "win_rate": 46.2,
+      "profit_factor": 1.45,
+      "total_return_pct": 19.6
+    },
+    "LRCX": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.6,
+      "trades": 48,
+      "win_rate": 29.2,
+      "profit_factor": 0.95,
+      "total_return_pct": -2.08
+    },
+    "AMAT": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 2.6,
+      "trades": 42,
+      "win_rate": 31.0,
+      "profit_factor": 0.89,
+      "total_return_pct": -4.71
+    },
+    "CRWD": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 33,
+      "win_rate": 42.4,
+      "profit_factor": 1.53,
+      "total_return_pct": 14.99
+    },
+    "KLAC": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 49,
+      "win_rate": 30.6,
+      "profit_factor": 1.19,
+      "total_return_pct": 7.77
+    },
+    "QCOM": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 46,
+      "win_rate": 26.1,
+      "profit_factor": 0.91,
+      "total_return_pct": -3.16
+    },
+    "MRVL": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 2.0,
+      "trades": 44,
+      "win_rate": 43.2,
+      "profit_factor": 1.12,
+      "total_return_pct": 5.83
+    },
+    "PANW": {
       "stop_atr": 1.8,
+      "take_profit_atr": 2.6,
+      "trades": 28,
+      "win_rate": 67.9,
+      "profit_factor": 2.95,
+      "total_return_pct": 25.15
+    },
+    "ABNB": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 44,
+      "win_rate": 29.5,
+      "profit_factor": 0.89,
+      "total_return_pct": -2.17
+    },
+    "SHOP": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 36,
+      "win_rate": 38.9,
+      "profit_factor": 0.79,
+      "total_return_pct": -7.36
+    },
+    "PLTR": {
+      "stop_atr": 1.4,
       "take_profit_atr": 2.6,
       "trades": 39,
       "win_rate": 43.6,
-      "profit_factor": 1.1,
-      "total_return_pct": 1.83
+      "profit_factor": 1.25,
+      "total_return_pct": 6.61
     },
-    "SPY": {
+    "JPM": {
       "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 37,
+      "win_rate": 27.0,
+      "profit_factor": 0.65,
+      "total_return_pct": -6.44
+    },
+    "COIN": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 39,
+      "win_rate": 28.2,
+      "profit_factor": 0.71,
+      "total_return_pct": -13.66
+    },
+    "ARM": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 2.6,
+      "trades": 42,
+      "win_rate": 38.1,
+      "profit_factor": 0.93,
+      "total_return_pct": -3.71
+    },
+    "UBER": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 2.6,
+      "trades": 39,
+      "win_rate": 38.5,
+      "profit_factor": 0.82,
+      "total_return_pct": -4.47
+    },
+    "SMCI": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 42,
+      "win_rate": 26.2,
+      "profit_factor": 0.85,
+      "total_return_pct": -7.94
+    },
+    "PYPL": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 2.6,
+      "trades": 41,
+      "win_rate": 34.1,
+      "profit_factor": 0.66,
+      "total_return_pct": -8.46
+    },
+    "BAC": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.0,
+      "trades": 56,
+      "win_rate": 32.1,
+      "profit_factor": 0.7,
+      "total_return_pct": -5.25
+    },
+    "WFC": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 53,
+      "win_rate": 26.4,
+      "profit_factor": 0.8,
+      "total_return_pct": -3.97
+    },
+    "GS": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 39,
+      "win_rate": 28.2,
+      "profit_factor": 0.75,
+      "total_return_pct": -5.6
+    },
+    "INTC": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 35,
+      "win_rate": 37.1,
+      "profit_factor": 1.06,
+      "total_return_pct": 2.95
+    },
+    "MS": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.6,
+      "trades": 48,
+      "win_rate": 25.0,
+      "profit_factor": 0.72,
+      "total_return_pct": -6.1
+    },
+    "MA": {
+      "stop_atr": 1.4,
       "take_profit_atr": 3.2,
       "trades": 38,
-      "win_rate": 34.2,
-      "profit_factor": 0.99,
-      "total_return_pct": -0.13
+      "win_rate": 31.6,
+      "profit_factor": 0.86,
+      "total_return_pct": -1.66
     },
-    "IWM": {
+    "AXP": {
       "stop_atr": 1.4,
-      "take_profit_atr": 2.0,
-      "trades": 48,
-      "win_rate": 35.4,
-      "profit_factor": 0.84,
-      "total_return_pct": -2.16
+      "take_profit_atr": 2.6,
+      "trades": 47,
+      "win_rate": 31.9,
+      "profit_factor": 0.73,
+      "total_return_pct": -4.83
     },
-    "XLE": {
+    "BLK": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.0,
+      "trades": 51,
+      "win_rate": 33.3,
+      "profit_factor": 0.83,
+      "total_return_pct": -3.0
+    },
+    "C": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 2.6,
+      "trades": 32,
+      "win_rate": 40.6,
+      "profit_factor": 0.71,
+      "total_return_pct": -4.81
+    },
+    "SCHW": {
       "stop_atr": 1.8,
       "take_profit_atr": 3.2,
+      "trades": 36,
+      "win_rate": 47.2,
+      "profit_factor": 1.18,
+      "total_return_pct": 2.72
+    },
+    "UNH": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
       "trades": 34,
+      "win_rate": 35.3,
+      "profit_factor": 0.98,
+      "total_return_pct": -0.29
+    },
+    "MRK": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 48,
+      "win_rate": 16.7,
+      "profit_factor": 0.51,
+      "total_return_pct": -10.62
+    },
+    "V": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 48,
+      "win_rate": 31.2,
+      "profit_factor": 1.01,
+      "total_return_pct": 0.12
+    },
+    "JNJ": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 32,
+      "win_rate": 31.2,
+      "profit_factor": 0.62,
+      "total_return_pct": -5.4
+    },
+    "LLY": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 2.6,
+      "trades": 37,
+      "win_rate": 43.2,
+      "profit_factor": 0.9,
+      "total_return_pct": -1.78
+    },
+    "PFE": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 49,
+      "win_rate": 22.4,
+      "profit_factor": 0.66,
+      "total_return_pct": -5.62
+    },
+    "ABBV": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 2.0,
+      "trades": 41,
+      "win_rate": 39.0,
+      "profit_factor": 0.8,
+      "total_return_pct": -2.99
+    },
+    "ABT": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 2.6,
+      "trades": 37,
+      "win_rate": 37.8,
+      "profit_factor": 0.75,
+      "total_return_pct": -4.3
+    },
+    "ISRG": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.6,
+      "trades": 49,
+      "win_rate": 26.5,
+      "profit_factor": 0.84,
+      "total_return_pct": -3.45
+    },
+    "TMO": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 43,
+      "win_rate": 23.3,
+      "profit_factor": 0.71,
+      "total_return_pct": -5.17
+    },
+    "GILD": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 2.6,
+      "trades": 40,
+      "win_rate": 30.0,
+      "profit_factor": 0.67,
+      "total_return_pct": -5.43
+    },
+    "SNOW": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.0,
+      "trades": 54,
+      "win_rate": 33.3,
+      "profit_factor": 0.91,
+      "total_return_pct": -3.52
+    },
+    "AMGN": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 38,
+      "win_rate": 31.6,
+      "profit_factor": 0.76,
+      "total_return_pct": -3.65
+    },
+    "WMT": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 29,
+      "win_rate": 44.8,
+      "profit_factor": 0.95,
+      "total_return_pct": -0.51
+    },
+    "MCD": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 40,
+      "win_rate": 35.0,
+      "profit_factor": 0.79,
+      "total_return_pct": -2.72
+    },
+    "COST": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.6,
+      "trades": 47,
+      "win_rate": 27.7,
+      "profit_factor": 0.8,
+      "total_return_pct": -2.43
+    },
+    "HD": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 28,
+      "win_rate": 42.9,
+      "profit_factor": 1.05,
+      "total_return_pct": 0.64
+    },
+    "SBUX": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.6,
+      "trades": 53,
+      "win_rate": 30.2,
+      "profit_factor": 0.94,
+      "total_return_pct": -1.14
+    },
+    "TGT": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 33,
+      "win_rate": 30.3,
+      "profit_factor": 0.93,
+      "total_return_pct": -1.11
+    },
+    "LOW": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.6,
+      "trades": 51,
       "win_rate": 29.4,
-      "profit_factor": 0.63,
-      "total_return_pct": -5.52
+      "profit_factor": 0.87,
+      "total_return_pct": -2.38
+    },
+    "NKE": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 42,
+      "win_rate": 31.0,
+      "profit_factor": 0.73,
+      "total_return_pct": -7.76
+    },
+    "DIS": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.6,
+      "trades": 44,
+      "win_rate": 36.4,
+      "profit_factor": 1.28,
+      "total_return_pct": 3.83
+    },
+    "BKNG": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.6,
+      "trades": 50,
+      "win_rate": 28.0,
+      "profit_factor": 0.8,
+      "total_return_pct": -4.91
+    },
+    "BA": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 53,
+      "win_rate": 24.5,
+      "profit_factor": 0.78,
+      "total_return_pct": -4.7
+    },
+    "CAT": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 43,
+      "win_rate": 27.9,
+      "profit_factor": 0.89,
+      "total_return_pct": -2.68
+    },
+    "LMT": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 39,
+      "win_rate": 30.8,
+      "profit_factor": 1.04,
+      "total_return_pct": 0.54
+    },
+    "HON": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 40,
+      "win_rate": 40.0,
+      "profit_factor": 1.34,
+      "total_return_pct": 4.77
+    },
+    "GE": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.6,
+      "trades": 43,
+      "win_rate": 32.6,
+      "profit_factor": 1.09,
+      "total_return_pct": 1.4
+    },
+    "RTX": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.6,
+      "trades": 48,
+      "win_rate": 35.4,
+      "profit_factor": 1.07,
+      "total_return_pct": 1.02
+    },
+    "XOM": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 41,
+      "win_rate": 29.3,
+      "profit_factor": 0.71,
+      "total_return_pct": -4.64
+    },
+    "SLB": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 2.0,
+      "trades": 51,
+      "win_rate": 25.5,
+      "profit_factor": 0.58,
+      "total_return_pct": -10.14
+    },
+    "DE": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 37,
+      "win_rate": 32.4,
+      "profit_factor": 0.82,
+      "total_return_pct": -3.86
+    },
+    "T": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 31,
+      "win_rate": 41.9,
+      "profit_factor": 1.07,
+      "total_return_pct": 0.86
+    },
+    "CVX": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 2.0,
+      "trades": 42,
+      "win_rate": 35.7,
+      "profit_factor": 0.65,
+      "total_return_pct": -4.52
+    },
+    "UNP": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 32,
+      "win_rate": 46.9,
+      "profit_factor": 1.02,
+      "total_return_pct": 0.21
+    },
+    "VZ": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 3.2,
+      "trades": 29,
+      "win_rate": 41.4,
+      "profit_factor": 1.07,
+      "total_return_pct": 0.79
+    },
+    "COP": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 2.6,
+      "trades": 31,
+      "win_rate": 35.5,
+      "profit_factor": 0.66,
+      "total_return_pct": -5.43
+    },
+    "OXY": {
+      "stop_atr": 1.8,
+      "take_profit_atr": 2.6,
+      "trades": 34,
+      "win_rate": 26.5,
+      "profit_factor": 0.42,
+      "total_return_pct": -10.38
+    },
+    "NEM": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 40,
+      "win_rate": 27.5,
+      "profit_factor": 0.83,
+      "total_return_pct": -4.4
+    },
+    "TMUS": {
+      "stop_atr": 1.1,
+      "take_profit_atr": 3.2,
+      "trades": 50,
+      "win_rate": 26.0,
+      "profit_factor": 0.75,
+      "total_return_pct": -5.27
+    },
+    "FCX": {
+      "stop_atr": 1.4,
+      "take_profit_atr": 3.2,
+      "trades": 41,
+      "win_rate": 31.7,
+      "profit_factor": 0.79,
+      "total_return_pct": -6.49
     }
   }
 }
