@@ -13,7 +13,8 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from backtest.optimizer import load_optimized_params, main as optimizer_main
+from backtest.optimizer import load_optimized_params
+from backtest.optimizer import main as optimizer_main
 from src.ai_agents import MultiAgentCommittee
 from src.config import load_settings
 from src.learning import LearningEngine
