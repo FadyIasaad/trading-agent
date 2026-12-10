@@ -1,1 +1,3 @@
 timestamp,date,symbol,tactic,event,regime,side,qty,price,stop_price,take_profit,expected_profit_pct,pnl_usd,pnl_pct,reason,fees,slippage,r_multiple,mae,mfe,confidence
+2026-12-10T15:50:40.202048+00:00,2026-12-10,SHOP,mean_reversion,OPEN,TRENDING_DOWN,BUY,16.0,148.42,146.15,155.07,4.51,0.0,0.0,ENTRY_SIGNAL,0.0,0.0445,0.0,0.0,0.0,0.8711
+2026-12-10T15:50:40.202048+00:00,2026-12-10,AMZN,mean_reversion,OPEN,TRENDING_DOWN,BUY,9.0,253.58,251.39,259.65,2.43,0.0,0.0,ENTRY_SIGNAL,0.0,0.076,0.0,0.0,0.0,0.8571
