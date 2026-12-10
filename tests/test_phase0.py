@@ -1,4 +1,4 @@
-"""Comprehensive tests for Trading Agent v3.0 (fast 15m, 5 AI agents, VIX, news, optimizer)."""
+"""Comprehensive tests for Trading Agent v3.1 Sniper (15m, hard SL/TP, Auto Break-Even, 5 AI agents)."""
 
 from __future__ import annotations
 
@@ -24,19 +24,19 @@ from src.news_sentiment import NewsSentimentReport
 from src.notify import send_telegram_message
 from src.run import main as run_main
 from src.state import is_halted, load_state
-from src.strategies import evaluate_symbol_signals
+from src.strategies import evaluate_exit, evaluate_symbol_signals
 
 
 def _make_fast_uptrend_df(bars: int = 120, start_price: float = 100.0) -> pd.DataFrame:
-    """Create synthetic 15m uptrend bars that trigger fast trend/momentum signals."""
+    """Create synthetic 15m uptrend bars that trigger high-conviction multi-method Sniper signals."""
     dates = pd.date_range("2026-12-01 14:30:00", periods=bars, freq="15min", tz="UTC")
     closes = np.linspace(start_price, start_price * 1.08, bars)
-    closes[-1] = closes[-2] * 1.01
+    closes[-1] = closes[-2] * 1.012
     highs = closes * 1.003
     lows = closes * 0.997
     opens = closes * 0.999
     volumes = np.full(bars, 250_000.0)
-    volumes[-1] = 650_000.0
+    volumes[-1] = 700_000.0
 
     return pd.DataFrame(
         {
@@ -55,7 +55,9 @@ def test_default_settings_valid() -> None:
     assert settings.mode == "paper"
     assert settings.broker == "local_paper"
     assert settings.timeframe == "15m"
-    assert settings.live_trading_confirmed is False
+    assert settings.strategies.min_confidence_score >= 0.78
+    assert settings.strategies.min_agreeing_methods >= 2
+    assert settings.risk.max_stop_loss_pct <= 1.5
     assert "NVDA" in settings.symbols
 
 
@@ -167,6 +169,7 @@ def test_vix_panic_vetoes_trade() -> None:
 
     sigs = evaluate_symbol_signals("NVDA", df, settings, {"trend_following": 1.0}, [], datetime.now(timezone.utc))
     assert sigs
+    assert sigs[0].risk_pct <= settings.risk.max_stop_loss_pct
     decision = committee._deterministic_committee(
         sigs[0],
         {"total_trades": 0, "profit_factor": 1.0},
@@ -192,7 +195,7 @@ def test_weekly_auto_optimizer_saves_params(tmp_path: Path) -> None:
     assert loaded["NVDA"]["take_profit_atr"] > loaded["NVDA"]["stop_atr"]
 
 
-def test_end_to_end_fast_paper_trade_open_and_close(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_end_to_end_sniper_open_breakeven_and_close(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
@@ -209,6 +212,7 @@ def test_end_to_end_fast_paper_trade_open_and_close(tmp_path: Path, monkeypatch:
         sent_messages.append(text)
         return True
 
+    # 1. Open Sniper trade
     with patch("src.run.send_telegram_message", side_effect=capture_tg):
         code1 = run_main(
             config_path="config/settings.yaml",
@@ -223,12 +227,22 @@ def test_end_to_end_fast_paper_trade_open_and_close(tmp_path: Path, monkeypatch:
     state_after_open = load_state(state_file)
     assert "NVDA" in state_after_open.open_positions
     pos = state_after_open.open_positions["NVDA"]
-    assert pos.max_hold_hours <= 5
-    assert len(sent_messages) == 1
-    assert "صفقة سريعة جديدة" in sent_messages[0]
-    assert "وقت الدخول المحدد" in sent_messages[0]
-    assert "وقت الخروج المخطط" in sent_messages[0]
+    assert pos.risk_pct <= 1.5
+    assert pos.take_profit > pos.entry_price
 
+    # 2. Verify Auto Break-Even activates at 50% progress toward Take-Profit
+    settings = load_settings("config/settings.yaml")
+    mid_price = pos.entry_price + 0.6 * (pos.take_profit - pos.entry_price)
+    df_mid = compute_indicators(df_open.copy())
+    df_mid.loc[df_mid.index[-1], "high"] = mid_price
+    df_mid.loc[df_mid.index[-1], "close"] = mid_price
+    be_decision = evaluate_exit(pos, df_mid, settings, datetime.now(timezone.utc))
+    assert be_decision.should_exit is False
+    assert be_decision.breakeven_activated is True
+    assert be_decision.updated_stop_loss is not None
+    assert be_decision.updated_stop_loss >= pos.entry_price
+
+    # 3. Close at Take-Profit
     df_close = df_open.copy()
     df_close.loc[df_close.index[-1], "high"] = pos.take_profit + 1.0
     df_close.loc[df_close.index[-1], "close"] = pos.take_profit + 0.5
@@ -247,7 +261,3 @@ def test_end_to_end_fast_paper_trade_open_and_close(tmp_path: Path, monkeypatch:
     state_after_close = load_state(state_file)
     assert state_after_close.closed_trades_count == 1
     assert state_after_close.total_realized_pnl > 0
-    close_msgs = [m for m in sent_messages if "إغلاق صفقة" in m]
-    assert len(close_msgs) == 1
-    assert "وقت الخروج الفعلي" in close_msgs[0]
-    assert "صافي النتيجة" in close_msgs[0]

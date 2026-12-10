@@ -1,4 +1,4 @@
-"""Broker abstraction: LocalPaperBroker (instant paper trading) & AlpacaBroker (paper/live)."""
+"""Broker abstraction: LocalPaperBroker & AlpacaBroker with native Bracket Orders (SL + TP)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import os
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Optional
 
 from src.config import Settings
 from src.logger import get_logger
@@ -27,12 +28,21 @@ class OrderFill:
 
 class BaseBroker(ABC):
     @abstractmethod
-    def get_account_equity_and_cash(self, state: BotState, latest_prices: dict[str, float]) -> tuple[float, float]:
+    def get_account_equity_and_cash(
+        self, state: BotState, latest_prices: dict[str, float]
+    ) -> tuple[float, float]:
         """Return (equity, cash)."""
 
     @abstractmethod
-    def submit_buy(self, symbol: str, qty: float, reference_price: float) -> OrderFill:
-        """Execute a BUY order and return fill details."""
+    def submit_buy(
+        self,
+        symbol: str,
+        qty: float,
+        reference_price: float,
+        stop_loss: Optional[float] = None,
+        take_profit: Optional[float] = None,
+    ) -> OrderFill:
+        """Execute a BUY order (with attached SL & TP bracket when supported)."""
 
     @abstractmethod
     def submit_sell(self, symbol: str, qty: float, reference_price: float) -> OrderFill:
@@ -56,7 +66,14 @@ class LocalPaperBroker(BaseBroker):
         equity = round(state.cash + positions_value, 2)
         return equity, round(state.cash, 2)
 
-    def submit_buy(self, symbol: str, qty: float, reference_price: float) -> OrderFill:
+    def submit_buy(
+        self,
+        symbol: str,
+        qty: float,
+        reference_price: float,
+        stop_loss: Optional[float] = None,
+        take_profit: Optional[float] = None,
+    ) -> OrderFill:
         slippage = round(reference_price * self.slippage_rate, 4)
         fill_price = round(reference_price + slippage, 2)
         fees = round(fill_price * qty * self.fee_rate, 2)
@@ -86,7 +103,7 @@ class LocalPaperBroker(BaseBroker):
 
 
 class AlpacaBroker(BaseBroker):
-    """Alpaca Trading API broker supporting both Paper and Live modes."""
+    """Alpaca Trading API broker supporting Paper & Live modes with Bracket SL/TP orders."""
 
     def __init__(self, settings: Settings) -> None:
         api_key = os.getenv("ALPACA_API_KEY", "").strip()
@@ -110,9 +127,30 @@ class AlpacaBroker(BaseBroker):
         account = self.client.get_account()
         return round(float(account.equity), 2), round(float(account.cash), 2)
 
-    def submit_buy(self, symbol: str, qty: float, reference_price: float) -> OrderFill:
-        from alpaca.trading.enums import OrderSide, TimeInForce
-        from alpaca.trading.requests import LimitOrderRequest, MarketOrderRequest
+    def submit_buy(
+        self,
+        symbol: str,
+        qty: float,
+        reference_price: float,
+        stop_loss: Optional[float] = None,
+        take_profit: Optional[float] = None,
+    ) -> OrderFill:
+        from alpaca.trading.enums import OrderClass, OrderSide, TimeInForce
+        from alpaca.trading.requests import (
+            LimitOrderRequest,
+            MarketOrderRequest,
+            StopLossRequest,
+            TakeProfitRequest,
+        )
+
+        use_bracket = stop_loss is not None and take_profit is not None and qty >= 1.0
+        extra_kwargs = {}
+        if use_bracket:
+            extra_kwargs = {
+                "order_class": OrderClass.BRACKET,
+                "stop_loss": StopLossRequest(stop_price=round(stop_loss, 2)),
+                "take_profit": TakeProfitRequest(limit_price=round(take_profit, 2)),
+            }
 
         if self.order_type == "limit":
             limit_price = round(reference_price * (1.0 + self.max_slippage_pct / 100.0), 2)
@@ -122,6 +160,7 @@ class AlpacaBroker(BaseBroker):
                 side=OrderSide.BUY,
                 time_in_force=TimeInForce.DAY,
                 limit_price=limit_price,
+                **extra_kwargs,
             )
         else:
             req = MarketOrderRequest(
@@ -129,6 +168,7 @@ class AlpacaBroker(BaseBroker):
                 qty=qty,
                 side=OrderSide.BUY,
                 time_in_force=TimeInForce.DAY,
+                **extra_kwargs,
             )
         order = self.client.submit_order(order_data=req)
         fill_price = float(order.filled_avg_price) if order.filled_avg_price else reference_price

@@ -17,6 +17,8 @@ class ScheduleConfig(BaseModel):
 
 class RiskConfig(BaseModel):
     risk_per_trade_pct: float = Field(gt=0.0, le=2.0)
+    max_stop_loss_pct: float = Field(default=1.5, gt=0.2, le=5.0)
+    auto_breakeven_trigger: float = Field(default=0.5, ge=0.2, le=0.9)
     max_open_positions: int = Field(ge=1, le=10)
     max_position_notional_pct: float = Field(gt=0.0, le=35.0)
     max_total_open_risk_pct: float = Field(gt=0.0, le=6.0)
@@ -39,7 +41,7 @@ class TrendParams(BaseModel):
     stop_atr: float = Field(gt=0.0)
     take_profit_atr: float = Field(default=2.8, gt=0.0)
     trail_atr: float = Field(gt=0.0)
-    max_hold_hours: int = Field(default=6, ge=1)
+    max_hold_hours: int = Field(default=5, ge=1)
 
 
 class MeanRevParams(BaseModel):
@@ -48,23 +50,24 @@ class MeanRevParams(BaseModel):
     rsi_exit: float = Field(gt=50.0, lt=100.0)
     sma_exit: int = Field(ge=2)
     stop_atr: float = Field(gt=0.0)
-    take_profit_atr: float = Field(default=2.3, gt=0.0)
+    take_profit_atr: float = Field(default=2.4, gt=0.0)
     max_hold_hours: int = Field(default=4, ge=1)
 
 
 class MomentumParams(BaseModel):
     roc_len: int = Field(default=8, ge=3)
-    min_roc_pct: float = Field(default=0.45, gt=0.0)
+    min_roc_pct: float = Field(default=0.55, gt=0.0)
     volume_surge_ratio: float = Field(default=1.25, gt=0.5)
-    stop_atr: float = Field(default=1.4, gt=0.0)
-    take_profit_atr: float = Field(default=2.6, gt=0.0)
-    trail_atr: float = Field(default=1.7, gt=0.0)
+    stop_atr: float = Field(default=1.3, gt=0.0)
+    take_profit_atr: float = Field(default=2.8, gt=0.0)
+    trail_atr: float = Field(default=1.6, gt=0.0)
     max_hold_hours: int = Field(default=5, ge=1)
 
 
 class StrategiesConfig(BaseModel):
     regime_adx_threshold: float = Field(gt=0.0, lt=100.0)
-    min_confidence_score: float = Field(default=0.58, ge=0.3, le=0.95)
+    min_confidence_score: float = Field(default=0.78, ge=0.3, le=0.95)
+    min_agreeing_methods: int = Field(default=2, ge=1, le=4)
     trend: TrendParams
     meanrev: MeanRevParams
     momentum: MomentumParams = Field(default_factory=MomentumParams)

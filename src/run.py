@@ -1,4 +1,4 @@
-"""Main Trading Agent v3.0 runner: fast high-potential trading + 5 AI agents + Auto-Optimizer."""
+"""Main Trading Agent v3.1 Sniper runner: 15m fast trading + hard SL/TP + Auto Break-Even + 5 AI agents."""
 
 from __future__ import annotations
 
@@ -51,8 +51,8 @@ def main(
     halt_path: str = "state/HALT",
     market_data_override: dict[str, pd.DataFrame] | None = None,
 ) -> int:
-    """Execute one fast trading cycle: manage exits, scan setups, consult 5 AI agents, learn."""
-    logger.info("Starting Trading Agent v3.0 fast cycle.")
+    """Execute one fast 15m Sniper trading cycle: manage exits & break-even, scan setups, learn."""
+    logger.info("Starting Trading Agent v3.1 Sniper cycle.")
     settings = load_settings(config_path)
 
     display_tz = ZoneInfo(settings.timezone_display)
@@ -126,7 +126,7 @@ def main(
             send_telegram_message(msg)
         return 1
 
-    # 2. Manage Open Positions (Fast Exit Evaluation)
+    # 2. Manage Open Positions (Hard SL/TP, Auto Break-Even, Trailing Stop, Time Stop)
     closed_count = 0
     for sym in list(state.open_positions.keys()):
         pos = state.open_positions[sym]
@@ -141,6 +141,15 @@ def main(
         decision = evaluate_exit(pos, df, settings, now_utc)
         if decision.updated_trailing_stop is not None:
             pos.trailing_stop = decision.updated_trailing_stop
+        if decision.updated_stop_loss is not None:
+            pos.stop_loss = decision.updated_stop_loss
+            if decision.breakeven_activated and settings.alerts.telegram_enabled:
+                be_msg = (
+                    f"🛡️ <b>تأمين صفقة {sym} عند نقطة التعادل (Auto Break-Even)</b>\n"
+                    f"حققت الصفقة 50% من هدفها، وتم رفع وقف الخسارة تلقائياً إلى <b>${pos.stop_loss:,.2f}</b> "
+                    "بحيث أصبحت الصفقة محمية من الخسارة."
+                )
+                send_telegram_message(be_msg)
 
         if decision.should_exit:
             fill = broker.submit_sell(sym, pos.qty, decision.exit_price)
@@ -253,7 +262,7 @@ def main(
         save_state(state, state_path)
         return 0
 
-    # 4. Scan for Fast High-Potential Opportunities
+    # 4. Scan for High-Conviction Sniper Opportunities
     opened_count = 0
     weights = learning.get_weights()
     disabled = learning.get_disabled_strategies()
@@ -285,7 +294,6 @@ def main(
             if sym_signals:
                 candidates.append(sym_signals[0])
 
-        # Prioritize highest profit potential * confidence
         candidates.sort(key=lambda s: s.confidence * (1.0 + s.expected_profit_pct / 10.0), reverse=True)
 
         for sig in candidates:
@@ -321,7 +329,13 @@ def main(
             if qty <= 0:
                 continue
 
-            fill = broker.submit_buy(sig.symbol, qty, sig.entry_price)
+            fill = broker.submit_buy(
+                sig.symbol,
+                qty,
+                sig.entry_price,
+                stop_loss=sig.stop_loss,
+                take_profit=sig.take_profit,
+            )
             if settings.broker == "local_paper":
                 state.cash = round(state.cash - (fill.fill_price * qty) - fill.fees, 2)
 
@@ -414,7 +428,7 @@ def main(
     )
 
     if should_send_summary:
-        note = risk_note or "لم تتوفر فرصة سريعة تستوفي شروط الثقة والعائد/المخاطرة حالياً."
+        note = risk_note or "لم تتوفر فرصة قناص (ثقة +78% وتوافق أكثر من تحليل) حالياً."
         summary_msg = format_status_summary_message(
             state=state,
             latest_prices=latest_prices,
@@ -433,7 +447,7 @@ def main(
         send_telegram_message(summary_msg)
 
     logger.info(
-        "Fast cycle complete: scanned=%d, opened=%d, closed=%d, equity=%.2f",
+        "Sniper cycle complete: scanned=%d, opened=%d, closed=%d, equity=%.2f",
         len(enriched_data),
         opened_count,
         closed_count,
