@@ -1,0 +1,51 @@
+name: Historical Backfill & 10Y ETF Research
+
+on:
+  workflow_dispatch: {}
+  schedule:
+    # Monthly refresh on the 1st of each month at 10:00 UTC
+    - cron: "0 10 1 * *"
+
+concurrency:
+  group: trading-lab-backfill
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  backfill-and-swing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run 60d 15m Backfill & 10Y/2Y ETF Backtest
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -m research.backfill_and_swing
+
+      - name: Commit archived bars & historical report
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add research/data/ research/reports/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(lab): backfill 15m bars and publish 10Y/2Y ETF report"
+            git pull --rebase
+            git push
+          else
+            echo "No backfill changes to commit."
+          fi
