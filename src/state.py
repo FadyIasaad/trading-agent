@@ -65,6 +65,7 @@ class PositionState(BaseModel):
     news_sentiment_label: str = ""
     vix_level: Optional[float] = None
     order_id: str = ""
+    last_checked_utc: str = ""
 
 
 class BotState(BaseModel):
@@ -82,6 +83,7 @@ class BotState(BaseModel):
     open_positions: dict[str, PositionState] = Field(default_factory=dict)
     disabled_strategies: list[str] = Field(default_factory=list)
     day_trade_dates: list[str] = Field(default_factory=list)
+    last_processed_bar_ts: dict[str, str] = Field(default_factory=dict)
 
 
 def load_state(

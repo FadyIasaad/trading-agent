@@ -137,7 +137,7 @@ def _snapshot(row: pd.Series) -> dict[str, float]:
     keys = [
         "close", "ema_20", "ema_fast", "ema_slow", "rsi_short", "rsi_14",
         "adx", "atr", "atr_pct", "macd", "macd_hist", "roc", "volume_ratio",
-        "bb_lower", "bb_upper", "sma_exit",
+        "bb_lower", "bb_upper", "sma_exit", "vwap", "vwap_diff_pct",
     ]
     return {k: round(float(row[k]), 4) for k in keys if k in row and pd.notna(row[k])}
 
@@ -260,32 +260,35 @@ def evaluate_symbol_signals(
                     )
                 )
 
-    # 2. Fast Mean Reversion + Multi-Method Confluence
+    # 2. Fast Mean Reversion + Truly Independent Family Confluence
     if "mean_reversion" not in disabled_strategies:
         m_cfg = settings.strategies.meanrev
         rsi_oversold = float(row["rsi_short"]) <= m_cfg.rsi_entry
         bb_oversold = close <= float(row["bb_lower"]) * 1.002 and float(row["rsi_14"]) <= 42.0
-        not_crashing = daily_bias != "BEARISH" or not settings.specialized_agents.enable_mtf_filter
+        vwap_val = float(row.get("vwap", close))
+        near_vwap_support = close >= vwap_val * 0.992 or float(row["close"]) > float(prev["close"])
+        not_crashing = (
+            regime != "TRENDING_DOWN" or daily_bias == "BULLISH" or close >= vwap_val * 0.995
+        ) and (daily_bias != "BEARISH" or not settings.specialized_agents.enable_mtf_filter)
 
         if (rsi_oversold or bb_oversold) and not_crashing and regime != "HIGH_VOLATILITY":
-            methods_agreed = 0
+            # Count Oversold Oscillator family ONCE (not 3x for RSI2 + BB + RSI14)
+            methods_agreed = 1
             score = 0.56 + max(0.0, mtf_bonus)
             reasons = []
             if rsi_oversold:
-                methods_agreed += 1
-                score += 0.14
+                score += 0.10
                 reasons.append(f"تحليل التشبع: RSI({m_cfg.rsi_len}) = {float(row['rsi_short']):.1f}")
             if bb_oversold:
-                methods_agreed += 1
-                score += 0.12
-                reasons.append("تحليل التذبذب: ملامسة الحد السفلي لـ Bollinger Bands")
-            if float(row["rsi_14"]) <= 38.0:
-                methods_agreed += 1
                 score += 0.08
-                reasons.append(f"تأكيد RSI(14) في منطقة ارتداد ({float(row['rsi_14']):.1f})")
+                reasons.append("تحليل التذبذب: ملامسة الحد السفلي لـ Bollinger Bands")
+            if near_vwap_support:
+                methods_agreed += 1
+                score += 0.07
+                reasons.append("تحليل السياق السعري: ارتداد قريب من VWAP / شمعة انعكاس")
             if vol_strong:
                 methods_agreed += 1
-                score += 0.06
+                score += 0.07
                 reasons.append(f"تحليل السيولة: تدفق شرائي ({float(row['volume_ratio']):.2f}x)")
             if mtf_bullish:
                 methods_agreed += 1
@@ -388,17 +391,14 @@ def evaluate_symbol_signals(
     return signals
 
 
-def evaluate_exit(
+def _evaluate_single_bar_exit(
     position: PositionState,
-    df: pd.DataFrame,
+    row: pd.Series,
     settings: Settings,
-    now_utc: datetime,
+    bar_utc: datetime,
 ) -> ExitDecision:
-    """Evaluate strict Stop-Loss, Sell Limit Take-Profit, Auto Break-Even, Trailing Stop, & Time-Stop."""
-    if df is None or df.empty:
-        return ExitDecision(should_exit=False)
-
-    row = df.iloc[-1]
+    """Evaluate exit rules for a single bar with gap-aware SL/TP."""
+    open_p = float(row.get("open", row["close"]))
     close = float(row["close"])
     high = float(row["high"])
     low = float(row["low"])
@@ -415,7 +415,10 @@ def evaluate_exit(
                 if is_be
                 else "وصول السعر إلى الحد الأقصى لوقف الخسارة لحماية رأس المال"
             ),
-            exit_price=round(min(close, position.stop_loss), 2),
+            exit_price=round(
+                min(open_p, position.stop_loss) if open_p <= position.stop_loss else position.stop_loss,
+                2,
+            ),
         )
 
     # 2. Technical Sell Limit (Take-Profit) check
@@ -473,7 +476,20 @@ def evaluate_exit(
                 exit_price=round(close, 2),
             )
 
-    # 6. Fast Time Stop
+    # 6. Mandatory Intraday EOD Flatten before NY close (prevents overnight gap risk)
+    if settings.timeframe in ("15m", "1h") and settings.schedule.flatten_before_close_minutes > 0:
+        bar_ny = bar_utc.astimezone(ZoneInfo("America/New_York"))
+        close_dt = bar_ny.replace(hour=16, minute=0, second=0, microsecond=0)
+        flatten_dt = close_dt - timedelta(minutes=settings.schedule.flatten_before_close_minutes)
+        if flatten_dt <= bar_ny <= close_dt + timedelta(minutes=15):
+            return ExitDecision(
+                should_exit=True,
+                reason_code="EOD_FLATTEN",
+                reason_ar="إغلاق إلزامي قبل نهاية جلسة السوق لتفادي مخاطر فجوة الليل",
+                exit_price=round(close, 2),
+            )
+
+    # 7. Fast Time Stop
     planned_utc_str = position.planned_exit_utc or position.planned_exit_date
     if planned_utc_str:
         try:
@@ -481,7 +497,7 @@ def evaluate_exit(
                 planned_dt = datetime.fromisoformat(planned_utc_str)
                 if planned_dt.tzinfo is None:
                     planned_dt = planned_dt.replace(tzinfo=timezone.utc)
-                if now_utc >= planned_dt:
+                if bar_utc >= planned_dt:
                     return ExitDecision(
                         should_exit=True,
                         reason_code="TIME_STOP",
@@ -489,7 +505,7 @@ def evaluate_exit(
                         exit_price=round(close, 2),
                     )
             else:
-                today_str = now_utc.strftime("%Y-%m-%d")
+                today_str = bar_utc.strftime("%Y-%m-%d")
                 if today_str >= planned_utc_str:
                     return ExitDecision(
                         should_exit=True,
@@ -505,4 +521,64 @@ def evaluate_exit(
         updated_trailing_stop=updated_trail,
         updated_stop_loss=updated_sl,
         breakeven_activated=breakeven_activated,
+    )
+
+
+def evaluate_exit(
+    position: PositionState,
+    df: pd.DataFrame,
+    settings: Settings,
+    now_utc: datetime,
+) -> ExitDecision:
+    """Scan all bars since last_checked_utc (or entry) so missed runs never skip SL/TP."""
+    if df is None or df.empty:
+        return ExitDecision(should_exit=False)
+
+    anchor_str = position.last_checked_utc or position.entry_time_utc
+    bars_to_scan = df.tail(1)
+    if anchor_str and "timestamp" in df.columns:
+        try:
+            anchor_dt = datetime.fromisoformat(anchor_str)
+            if anchor_dt.tzinfo is None:
+                anchor_dt = anchor_dt.replace(tzinfo=timezone.utc)
+            missed = df[df["timestamp"] > anchor_dt]
+            if not missed.empty:
+                bars_to_scan = missed
+        except ValueError:
+            pass
+
+    agg_be = False
+    agg_sl: Optional[float] = None
+    agg_trail: Optional[float] = None
+
+    for idx in range(len(bars_to_scan)):
+        bar = bars_to_scan.iloc[idx]
+        bar_ts = now_utc
+        if "timestamp" in bar and pd.notna(bar["timestamp"]):
+            bar_ts = bar["timestamp"].to_pydatetime()
+            if bar_ts.tzinfo is None:
+                bar_ts = bar_ts.replace(tzinfo=timezone.utc)
+        # On the final bar, also honor now_utc for EOD/Time-Stop checks
+        eval_ts = max(bar_ts, now_utc) if idx == len(bars_to_scan) - 1 else bar_ts
+
+        position.highest_price = max(position.highest_price or position.entry_price, float(bar["high"]))
+        position.lowest_price = min(position.lowest_price or position.entry_price, float(bar["low"]))
+
+        dec = _evaluate_single_bar_exit(position, bar, settings, eval_ts)
+        if dec.updated_stop_loss is not None:
+            position.stop_loss = dec.updated_stop_loss
+            agg_sl = dec.updated_stop_loss
+        if dec.updated_trailing_stop is not None:
+            position.trailing_stop = dec.updated_trailing_stop
+            agg_trail = dec.updated_trailing_stop
+        if dec.breakeven_activated:
+            agg_be = True
+        if dec.should_exit:
+            return dec
+
+    return ExitDecision(
+        should_exit=False,
+        updated_trailing_stop=agg_trail,
+        updated_stop_loss=agg_sl,
+        breakeven_activated=agg_be,
     )

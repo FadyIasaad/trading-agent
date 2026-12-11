@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -127,6 +128,48 @@ class AlpacaBroker(BaseBroker):
         account = self.client.get_account()
         return round(float(account.equity), 2), round(float(account.cash), 2)
 
+    def _wait_for_fill(self, order_id: str, fallback_price: float) -> tuple[float, float | None]:
+        """Poll briefly for order fill price and quantity."""
+        for _ in range(3):
+            try:
+                order = self.client.get_order_by_id(order_id)
+                if order.filled_avg_price:
+                    qty_val = float(order.filled_qty) if order.filled_qty else None
+                    return float(order.filled_avg_price), qty_val
+            except Exception:
+                break
+            time.sleep(0.4)
+        return fallback_price, None
+
+    def cancel_symbol_orders(self, symbol: str) -> None:
+        """Cancel open bracket/limit orders for `symbol` before manual market exit."""
+        try:
+            from alpaca.trading.enums import QueryOrderStatus
+            from alpaca.trading.requests import GetOrdersRequest
+
+            orders = self.client.get_orders(
+                filter=GetOrdersRequest(status=QueryOrderStatus.OPEN, symbols=[symbol])
+            )
+            for ord_obj in orders:
+                self.client.cancel_order_by_id(str(ord_obj.id))
+        except Exception as exc:
+            logger.warning("Failed to cancel open orders for %s: %s", symbol, exc)
+
+    def reconcile_positions(self, state: BotState) -> list[str]:
+        """Compare local state.open_positions against live Alpaca positions and return warnings."""
+        warnings: list[str] = []
+        try:
+            live_positions = {p.symbol: float(p.qty) for p in self.client.get_all_positions()}
+            for sym in list(state.open_positions.keys()):
+                if sym not in live_positions:
+                    warnings.append(f"الصفقة {sym} مغلقة لدى Alpaca (على الأرجح عبر Bracket SL/TP).")
+            for sym, qty in live_positions.items():
+                if sym not in state.open_positions and qty > 0:
+                    warnings.append(f"يوجد مركز مفتوح لـ {sym} ({qty}) لدى Alpaca غير مسجل محلياً.")
+        except Exception as exc:
+            logger.warning("Alpaca position reconciliation failed: %s", exc)
+        return warnings
+
     def submit_buy(
         self,
         symbol: str,
@@ -174,7 +217,9 @@ class AlpacaBroker(BaseBroker):
                 **extra_kwargs,
             )
         order = self.client.submit_order(order_data=req)
-        fill_price = float(order.filled_avg_price) if order.filled_avg_price else reference_price
+        fill_price, filled_qty = self._wait_for_fill(str(order.id), reference_price)
+        if filled_qty and filled_qty > 0:
+            qty = filled_qty
         return OrderFill(
             order_id=str(order.id),
             symbol=symbol,
@@ -189,6 +234,7 @@ class AlpacaBroker(BaseBroker):
         from alpaca.trading.enums import OrderSide, TimeInForce
         from alpaca.trading.requests import MarketOrderRequest
 
+        self.cancel_symbol_orders(symbol)
         req = MarketOrderRequest(
             symbol=symbol,
             qty=qty,
@@ -196,7 +242,7 @@ class AlpacaBroker(BaseBroker):
             time_in_force=TimeInForce.DAY,
         )
         order = self.client.submit_order(order_data=req)
-        fill_price = float(order.filled_avg_price) if order.filled_avg_price else reference_price
+        fill_price, _ = self._wait_for_fill(str(order.id), reference_price)
         return OrderFill(
             order_id=str(order.id),
             symbol=symbol,
