@@ -641,3 +641,134 @@ def test_backtest_swing_etf_handles_daily_bars() -> None:
     )
     results = backtest_swing_etf("SPY", df, df, settings, timeframe="1D")
     assert isinstance(results, list)
+
+
+def test_ai_committee_fallback_to_cloudflare_workers_ai(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "fake_gem")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "cf_acc_123")
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cf_tok_456")
+    monkeypatch.delenv("GEMINI_API_KEY_2", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    settings = load_settings("config/settings.yaml")
+    committee = MultiAgentCommittee(settings.ai_advisor, settings.specialized_agents)
+    assert committee.has_llm is True
+
+    def fake_post(url: str, **kwargs: object) -> MagicMock:
+        resp = MagicMock()
+        if "generativelanguage.googleapis.com" in url:
+            resp.raise_for_status.side_effect = RuntimeError("429 Quota exceeded")
+            return resp
+        resp.raise_for_status.return_value = None
+        resp.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": '{"approved": true, "confidence_delta": 0.03, "summary_ar": "موافقة Cloudflare."}'
+                    }
+                }
+            ]
+        }
+        return resp
+
+    with patch("src.ai_agents.requests.post", side_effect=fake_post):
+        out = committee._call_llm_json("test prompt")
+
+    assert out is not None
+    assert out["approved"] is True
+    assert committee.last_provider_used == "cloudflare:llama-3.3-70b"
+
+
+def test_ai_committee_fallback_to_cohere(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "fake_gem")
+    monkeypatch.setenv("COHERE_API_KEY", "fake_cohere")
+    monkeypatch.delenv("GEMINI_API_KEY_2", raising=False)
+    monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
+    monkeypatch.delenv("CLOUDFLARE_API_TOKEN", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    settings = load_settings("config/settings.yaml")
+    committee = MultiAgentCommittee(settings.ai_advisor, settings.specialized_agents)
+
+    def fake_post(url: str, **kwargs: object) -> MagicMock:
+        resp = MagicMock()
+        if "generativelanguage.googleapis.com" in url:
+            resp.raise_for_status.side_effect = RuntimeError("429 Quota exceeded")
+            return resp
+        resp.raise_for_status.return_value = None
+        resp.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": '{"approved": true, "confidence_delta": 0.02, "summary_ar": "موافقة Cohere."}'
+                    }
+                }
+            ]
+        }
+        return resp
+
+    with patch("src.ai_agents.requests.post", side_effect=fake_post):
+        out = committee._call_llm_json("test prompt")
+
+    assert out is not None
+    assert out["approved"] is True
+    assert committee.last_provider_used == "cohere:command-a-03-2025"
+
+
+def test_ai_committee_parallel_consensus_gemini_and_cloudflare(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "fake_gem")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "cf_acc")
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cf_tok")
+    monkeypatch.delenv("COHERE_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    settings = load_settings("config/settings.yaml")
+    committee = MultiAgentCommittee(settings.ai_advisor, settings.specialized_agents)
+
+    def fake_post(url: str, **kwargs: object) -> MagicMock:
+        resp = MagicMock()
+        resp.raise_for_status.return_value = None
+        if "generativelanguage.googleapis.com" in url:
+            resp.json.return_value = {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": (
+                                        '{"approved": true, "confidence_delta": 0.06, '
+                                        '"summary_ar": "موافقة Gemini."}'
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        else:
+            resp.json.return_value = {
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                '{"approved": true, "confidence_delta": 0.02, '
+                                '"summary_ar": "موافقة Cloudflare."}'
+                            )
+                        }
+                    }
+                ]
+            }
+        return resp
+
+    with patch("src.ai_agents.requests.post", side_effect=fake_post):
+        out = committee._call_consensus_json("test prompt")
+
+    assert out is not None
+    assert out["approved"] is True
+    assert out["confidence_delta"] == 0.04
+    assert "consensus(" in committee.last_provider_used
+    assert "Cloudflare" in out["summary_ar"]

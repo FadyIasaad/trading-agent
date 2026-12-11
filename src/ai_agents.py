@@ -1,12 +1,13 @@
-"""Multi-Agent AI Trading Committee with automatic multi-provider LLM fallback and book-grounded prompts."""
+"""Multi-Agent AI Trading Committee with Parallel Consensus and automatic multi-provider fallback."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import requests
 
@@ -46,8 +47,9 @@ class MultiAgentCommittee:
       4. Self-Learning Critic Agent (وكيل التطوير الذاتي)
       5. Portfolio Manager Judge Agent (وكيل مدير المحفظة)
 
-    Fallback chain if primary AI quota is exhausted (429) or fails:
-      Gemini primary -> Gemini 2.0 Flash -> OpenAI -> Groq -> OpenRouter -> Deterministic Committee.
+    Supports Parallel Consensus across independent LLM families (e.g. Gemini + Cloudflare/Cohere)
+    plus automatic fallback:
+      Gemini -> Gemini 2.0 -> Gemini Key #2 -> Cloudflare Workers AI -> Cohere -> OpenAI -> Groq -> OpenRouter -> Local.
     """
 
     def __init__(
@@ -58,6 +60,10 @@ class MultiAgentCommittee:
         self.config = config
         self.specialized_cfg = specialized_cfg or SpecializedAgentsConfig()
         self.gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+        self.gemini_key_2 = os.getenv("GEMINI_API_KEY_2", "").strip()
+        self.cloudflare_account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+        self.cloudflare_token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+        self.cohere_key = os.getenv("COHERE_API_KEY", "").strip()
         self.openai_key = os.getenv("OPENAI_API_KEY", "").strip()
         self.groq_key = os.getenv("GROQ_API_KEY", "").strip()
         self.openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
@@ -67,7 +73,16 @@ class MultiAgentCommittee:
     def has_llm(self) -> bool:
         if not self.config.enabled:
             return False
-        return bool(self.gemini_key or self.openai_key or self.groq_key or self.openrouter_key)
+        has_cf = bool(self.cloudflare_account_id and self.cloudflare_token)
+        return bool(
+            self.gemini_key
+            or self.gemini_key_2
+            or has_cf
+            or self.cohere_key
+            or self.openai_key
+            or self.groq_key
+            or self.openrouter_key
+        )
 
     def _deterministic_committee(
         self,
@@ -218,10 +233,11 @@ class MultiAgentCommittee:
             provider_used="deterministic",
         )
 
-    def _call_gemini(self, prompt: str, model_name: str) -> str:
+    def _call_gemini(self, prompt: str, model_name: str, api_key: str | None = None) -> str:
+        key = api_key or self.gemini_key
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model_name}:generateContent?key={self.gemini_key}"
+            f"{model_name}:generateContent?key={key}"
         )
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
@@ -234,43 +250,103 @@ class MultiAgentCommittee:
         resp.raise_for_status()
         return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
 
-    def _call_openai_compat(self, url: str, api_key: str, model_name: str, prompt: str) -> str:
+    def _call_openai_compat(
+        self,
+        url: str,
+        api_key: str,
+        model_name: str,
+        prompt: str,
+        use_json_format: bool = True,
+    ) -> str:
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-        payload = {
+        payload: dict[str, Any] = {
             "model": model_name,
             "temperature": 0.2,
-            "response_format": {"type": "json_object"},
             "messages": [{"role": "user", "content": prompt}],
         }
+        if use_json_format:
+            payload["response_format"] = {"type": "json_object"}
         resp = requests.post(url, headers=headers, json=payload, timeout=self.config.timeout_seconds)
         resp.raise_for_status()
         return resp.json()["choices"][0]["message"]["content"]
 
-    def _call_llm_json(self, prompt: str) -> dict[str, Any] | None:
-        """Try primary LLM and automatically fall back across alternative free/paid providers."""
-        providers: list[tuple[str, Any]] = []
-
+    def _build_providers(self, prompt: str) -> list[tuple[str, str, Callable[[], str]]]:
+        """Return ordered (family, provider_name, callable) entries for all configured LLMs."""
+        providers: list[tuple[str, str, Callable[[], str]]] = []
         openai_url = "https://api.openai.com/v1/chat/completions"
+        cohere_url = "https://api.cohere.ai/compatibility/v1/chat/completions"
         groq_url = "https://api.groq.com/openai/v1/chat/completions"
         or_url = "https://openrouter.ai/api/v1/chat/completions"
 
         if self.config.provider == "openai" and self.openai_key:
             model_oa = self.config.model if "gpt" in self.config.model else "gpt-4o-mini"
             providers.append(
-                ("openai", lambda m=model_oa: self._call_openai_compat(openai_url, self.openai_key, m, prompt))
+                (
+                    "openai",
+                    "openai",
+                    lambda m=model_oa: self._call_openai_compat(openai_url, self.openai_key, m, prompt),
+                )
             )
 
         if self.gemini_key:
-            providers.append((f"gemini:{self.config.model}", lambda m=self.config.model: self._call_gemini(prompt, m)))
+            providers.append(
+                ("gemini", f"gemini:{self.config.model}", lambda m=self.config.model: self._call_gemini(prompt, m))
+            )
             if self.config.model != "gemini-2.0-flash":
-                providers.append(("gemini:gemini-2.0-flash", lambda: self._call_gemini(prompt, "gemini-2.0-flash")))
+                providers.append(
+                    ("gemini", "gemini:gemini-2.0-flash", lambda: self._call_gemini(prompt, "gemini-2.0-flash"))
+                )
+
+        if self.gemini_key_2:
+            providers.append(
+                (
+                    "gemini",
+                    f"gemini2:{self.config.model}",
+                    lambda m=self.config.model: self._call_gemini(prompt, m, api_key=self.gemini_key_2),
+                )
+            )
+
+        if self.cloudflare_account_id and self.cloudflare_token:
+            cf_url = (
+                f"https://api.cloudflare.com/client/v4/accounts/{self.cloudflare_account_id}"
+                "/ai/v1/chat/completions"
+            )
+            providers.append(
+                (
+                    "cloudflare",
+                    "cloudflare:llama-3.3-70b",
+                    lambda: self._call_openai_compat(
+                        cf_url,
+                        self.cloudflare_token,
+                        "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                        prompt,
+                        use_json_format=False,
+                    ),
+                )
+            )
+
+        if self.cohere_key:
+            providers.append(
+                (
+                    "cohere",
+                    "cohere:command-a-03-2025",
+                    lambda: self._call_openai_compat(
+                        cohere_url,
+                        self.cohere_key,
+                        "command-a-03-2025",
+                        prompt,
+                        use_json_format=False,
+                    ),
+                )
+            )
 
         if self.openai_key and self.config.provider != "openai":
             providers.append(
                 (
+                    "openai",
                     "openai:gpt-4o-mini",
                     lambda: self._call_openai_compat(openai_url, self.openai_key, "gpt-4o-mini", prompt),
                 )
@@ -279,6 +355,7 @@ class MultiAgentCommittee:
         if self.groq_key:
             providers.append(
                 (
+                    "groq",
                     "groq:llama-3.3-70b",
                     lambda: self._call_openai_compat(groq_url, self.groq_key, "llama-3.3-70b-versatile", prompt),
                 )
@@ -287,25 +364,90 @@ class MultiAgentCommittee:
         if self.openrouter_key:
             providers.append(
                 (
+                    "openrouter",
                     "openrouter:llama-3.3-70b-free",
                     lambda: self._call_openai_compat(
                         or_url, self.openrouter_key, "meta-llama/llama-3.3-70b-instruct:free", prompt
                     ),
                 )
             )
+        return providers
 
-        for provider_name, caller in providers:
-            try:
-                text = caller()
-                match = re.search(r"\{.*\}", text, re.DOTALL)
-                if not match:
-                    raise ValueError("No JSON object found in LLM response")
-                parsed = json.loads(match.group(0))
-                self.last_provider_used = provider_name
+    @staticmethod
+    def _invoke_provider(provider_name: str, caller: Callable[[], str]) -> tuple[str, dict[str, Any] | None]:
+        try:
+            text = caller()
+            match = re.search(r"\{.*\}", text, re.DOTALL)
+            if not match:
+                raise ValueError("No JSON object found in LLM response")
+            return provider_name, json.loads(match.group(0))
+        except Exception as exc:
+            logger.warning("LLM provider '%s' failed (%s); continuing.", provider_name, exc)
+            return provider_name, None
+
+    def _call_llm_json(self, prompt: str) -> dict[str, Any] | None:
+        """Try primary LLM and automatically fall back across alternative free/paid providers."""
+        for _fam, provider_name, caller in self._build_providers(prompt):
+            name, parsed = self._invoke_provider(provider_name, caller)
+            if parsed is not None:
+                self.last_provider_used = name
                 return parsed
-            except Exception as exc:
-                logger.warning("LLM provider '%s' failed (%s); trying next fallback.", provider_name, exc)
+
+        self.last_provider_used = "deterministic"
+        return None
+
+    def _call_consensus_json(self, prompt: str) -> dict[str, Any] | None:
+        """Query up to 2 independent LLM families in parallel for faster, unbiased consensus."""
+        providers = self._build_providers(prompt)
+        if not providers:
+            self.last_provider_used = "deterministic"
+            return None
+
+        # Pick first provider from family 1 and first provider from a distinct family 2
+        primary_fam, primary_name, primary_call = providers[0]
+        secondary = next(((f, n, c) for f, n, c in providers[1:] if f != primary_fam), None)
+
+        if secondary is None:
+            return self._call_llm_json(prompt)
+
+        _sec_fam, sec_name, sec_call = secondary
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_a = pool.submit(self._invoke_provider, primary_name, primary_call)
+            fut_b = pool.submit(self._invoke_provider, sec_name, sec_call)
+            name_a, res_a = fut_a.result()
+            name_b, res_b = fut_b.result()
+
+        if res_a is not None and res_b is not None:
+            approved_a = bool(res_a.get("approved", True))
+            approved_b = bool(res_b.get("approved", True))
+            delta_a = float(res_a.get("confidence_delta", 0.0))
+            delta_b = float(res_b.get("confidence_delta", 0.0))
+            sum_a = str(res_a.get("summary_ar", "")).strip()
+            sum_b = str(res_b.get("summary_ar", "")).strip()
+            merged = dict(res_a)
+            merged["approved"] = approved_a and approved_b
+            merged["confidence_delta"] = round((delta_a + delta_b) / 2.0, 4)
+            if sum_a and sum_b and sum_b != sum_a:
+                merged["summary_ar"] = f"{sum_a} | رأي ثانٍ ({name_b.split(':')[0]}): {sum_b}"
+            self.last_provider_used = f"consensus({name_a}+{name_b})"
+            return merged
+
+        if res_a is not None:
+            self.last_provider_used = name_a
+            return res_a
+        if res_b is not None:
+            self.last_provider_used = name_b
+            return res_b
+
+        # Both primary family slots failed -> fall back sequentially across remaining providers
+        tried = {primary_name, sec_name}
+        for _fam, pname, pcall in providers:
+            if pname in tried:
                 continue
+            name, parsed = self._invoke_provider(pname, pcall)
+            if parsed is not None:
+                self.last_provider_used = name
+                return parsed
 
         self.last_provider_used = "deterministic"
         return None
@@ -383,7 +525,7 @@ class MultiAgentCommittee:
   "summary_ar": "ملخص الحكم النهائي بالعربية (جملتين كحد أقصى) يجمع المناظرة وقرار المخاطر."
 }}
 """
-        data = self._call_llm_json(prompt)
+        data = self._call_consensus_json(prompt)
         if not data:
             return base_decision
 
