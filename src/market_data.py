@@ -161,6 +161,41 @@ def fetch_macro_vix() -> Optional[float]:
     return None
 
 
+def is_near_earnings(
+    symbol: str,
+    blackout_days: int = 2,
+    timeout: int = 8,
+) -> tuple[bool, str]:
+    """Check Yahoo Finance calendarEvents to block entries near earnings announcements."""
+    if blackout_days <= 0:
+        return False, ""
+    url = f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{symbol}"
+    params = {"modules": "calendarEvents"}
+    headers = {"User-Agent": USER_AGENT}
+    try:
+        resp = requests.get(url, params=params, headers=headers, timeout=timeout)
+        if resp.status_code != 200:
+            return False, ""
+        data = resp.json()
+        results = (data.get("quoteSummary") or {}).get("result") or []
+        if not results:
+            return False, ""
+        earnings = (results[0].get("calendarEvents") or {}).get("earnings") or {}
+        earnings_dates = earnings.get("earningsDate") or []
+        now_utc = datetime.now(timezone.utc)
+        for item in earnings_dates:
+            raw_ts = item.get("raw")
+            if raw_ts is None:
+                continue
+            earn_dt = datetime.fromtimestamp(float(raw_ts), tz=timezone.utc)
+            delta_days = abs((earn_dt.date() - now_utc.date()).days)
+            if delta_days <= blackout_days:
+                return True, earn_dt.strftime("%Y-%m-%d")
+    except Exception as exc:
+        logger.debug("Earnings calendar check skipped for %s: %s", symbol, exc)
+    return False, ""
+
+
 def fetch_daily_trend_bias(symbol: str, broker: str = "local_paper") -> str:
     """Return higher-timeframe daily bias ('BULLISH', 'BEARISH', or 'NEUTRAL') for MTF confluence."""
     try:

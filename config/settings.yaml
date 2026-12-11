@@ -1,4 +1,4 @@
-# Trading Agent v4.0 INSTITUTIONAL — Top-100 Market Scanner + 2-Stage Deep AI & Technical Analysis
+# Trading Agent v5.0 INSTITUTIONAL PRO — Top-100 Scanner + Earnings Blackout + Sector Cap + Bull/Bear Debate + Walk-Forward + PDT/Brackets
 # ------------------------------------------------------------------
 # للتحويل من التداول التجريبي (paper) إلى التداول الفعلي (live):
 # 1) غيّر mode إلى "live"
@@ -128,6 +128,8 @@ risk:
   max_stop_loss_pct: 1.5 # حد أقصى صارم للخسارة في أي صفقة واحدة (-1.5% كحد أقصى)
   auto_breakeven_trigger: 0.5 # عند تحقيق 50% من هدف الربح يُرفع وقف الخسارة تلقائياً لسعر الدخول
   max_open_positions: 3
+  max_positions_per_sector: 1 # حد أقصى صفقة واحدة في نفس القطاع لمنع تركز المخاطر
+  enforce_pdt_guard: true # حماية حسابات Alpaca الأقل من 25,000$ من مخالفة التداول اليومي (PDT)
   max_position_notional_pct: 25.0
   max_total_open_risk_pct: 2.5
   daily_loss_limit_pct: 2.5
@@ -174,6 +176,8 @@ specialized_agents:
   enable_news_sentiment: true
   enable_macro_vix: true
   enable_mtf_filter: true
+  enable_earnings_blackout: true # حظر التداول قبل/بعد إعلانات الأرباح بـ 48 ساعة
+  earnings_blackout_days: 2
   vix_caution_threshold: 24.0
   vix_panic_threshold: 32.0
 
@@ -190,7 +194,8 @@ ai_advisor:
   provider: gemini
   model: gemini-2.5-flash
   allow_ai_veto: true
-  timeout_seconds: 15
+  enable_bull_bear_debate: true # مناظرة المتفائل ضد المتشائم قبل قرار مدير المخاطر
+  timeout_seconds: 20
 
 backtest:
   years: 5

@@ -103,7 +103,7 @@ def simulate_symbol_params(
 
 
 def optimize_symbol(df: pd.DataFrame, settings: Settings) -> dict[str, Any]:
-    """Grid-search optimal stop_atr and take_profit_atr for a single symbol."""
+    """Walk-Forward grid search: train on first 70% (In-Sample), validate on final 30% (Out-of-Sample)."""
     best_score = -999.0
     best_result: dict[str, Any] = {
         "stop_atr": settings.strategies.trend.stop_atr,
@@ -112,27 +112,51 @@ def optimize_symbol(df: pd.DataFrame, settings: Settings) -> dict[str, Any]:
         "win_rate": 0.0,
         "profit_factor": 1.0,
         "total_return_pct": 0.0,
+        "oos_win_rate": 0.0,
+        "oos_profit_factor": 1.0,
+        "walk_forward_passed": False,
     }
+
+    split_idx = int(len(df) * 0.70)
+    use_walk_forward = split_idx >= 70 and (len(df) - split_idx) >= 65
+    train_df = df.iloc[:split_idx].reset_index(drop=True) if use_walk_forward else df
+    oos_df = df.iloc[max(0, split_idx - 55):].reset_index(drop=True) if use_walk_forward else df
 
     for stop_atr in STOP_GRID:
         for tp_atr in TP_GRID:
             if tp_atr / stop_atr < 1.4:
                 continue
-            stats = simulate_symbol_params(
-                df,
+            is_stats = simulate_symbol_params(
+                train_df,
                 stop_atr=stop_atr,
                 tp_atr=tp_atr,
                 slippage_bps=settings.execution.simulated_slippage_bps,
             )
-            if stats["trades"] < 3:
+            if is_stats["trades"] < 2:
                 continue
-            score = stats["profit_factor"] * 2.0 + (stats["total_return_pct"] * 0.25)
+
+            oos_stats = simulate_symbol_params(
+                oos_df,
+                stop_atr=stop_atr,
+                tp_atr=tp_atr,
+                slippage_bps=settings.execution.simulated_slippage_bps,
+            )
+            wf_ok = (oos_stats["trades"] == 0) or (oos_stats["profit_factor"] >= 0.90)
+            score = (
+                is_stats["profit_factor"] * 1.5
+                + oos_stats["profit_factor"] * 2.0
+                + (oos_stats["total_return_pct"] * 0.25)
+                + (1.5 if wf_ok else -2.0)
+            )
             if score > best_score:
                 best_score = score
                 best_result = {
                     "stop_atr": stop_atr,
                     "take_profit_atr": tp_atr,
-                    **stats,
+                    **is_stats,
+                    "oos_win_rate": oos_stats["win_rate"],
+                    "oos_profit_factor": oos_stats["profit_factor"],
+                    "walk_forward_passed": wf_ok,
                 }
 
     return best_result

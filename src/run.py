@@ -19,6 +19,7 @@ from src.market_data import (
     fetch_daily_trend_bias,
     fetch_macro_vix,
     fetch_universe_parallel,
+    is_near_earnings,
 )
 from src.news_sentiment import NewsSentimentReport, fetch_news_sentiment
 from src.notify import (
@@ -27,7 +28,13 @@ from src.notify import (
     format_trade_opened_message,
     send_telegram_message,
 )
-from src.risk import calculate_position_size, check_portfolio_risk_gates, current_open_risk
+from src.risk import (
+    calculate_position_size,
+    can_open_in_sector,
+    check_pdt_guard,
+    check_portfolio_risk_gates,
+    current_open_risk,
+)
 from src.state import (
     PositionState,
     append_journal_row,
@@ -178,6 +185,9 @@ def main(
             if net_pnl > 0:
                 state.winning_trades_count += 1
 
+            if pos.entry_time_ny[:10] == today_ny:
+                state.day_trade_dates.append(today_ny)
+                state.day_trade_dates = state.day_trade_dates[-20:]
             del state.open_positions[sym]
             closed_count += 1
 
@@ -258,6 +268,11 @@ def main(
     state.peak_equity = max(state.peak_equity, state.equity)
 
     can_trade, kill_switch, risk_note = check_portfolio_risk_gates(state, settings.risk)
+    if can_trade:
+        pdt_ok, pdt_note = check_pdt_guard(state, settings.broker, today_ny, settings.risk)
+        if not pdt_ok:
+            can_trade = False
+            risk_note = pdt_note
     if kill_switch:
         trigger_halt(risk_note, halt_path=halt_path)
         logger.error("Kill-switch triggered: %s", risk_note)
@@ -308,6 +323,23 @@ def main(
         for sig in top_candidates:
             if len(state.open_positions) >= settings.risk.max_open_positions:
                 break
+
+            if not can_open_in_sector(
+                sig.symbol,
+                state,
+                max_per_sector=settings.risk.max_positions_per_sector,
+            ):
+                logger.info("Skipping %s: sector correlation cap reached.", sig.symbol)
+                continue
+
+            if market_data_override is None and settings.specialized_agents.enable_earnings_blackout:
+                near_earn, earn_date = is_near_earnings(
+                    sig.symbol,
+                    blackout_days=settings.specialized_agents.earnings_blackout_days,
+                )
+                if near_earn:
+                    logger.info("Skipping %s: earnings blackout near %s.", sig.symbol, earn_date)
+                    continue
 
             # Stage 2A: Multi-Timeframe Daily Confluence Check
             daily_bias = "NEUTRAL"

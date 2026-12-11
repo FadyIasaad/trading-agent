@@ -187,8 +187,13 @@ class MultiAgentCommittee:
             f"{v.agent_name_ar}: {'✅' if v.vote == 'APPROVE' else '⚠️' if v.vote == 'CAUTION' else '❌'}"
             for v in votes
         )
+        bull_pt = f"ثور (Bull): توافق {signal.strategy} بعائد/مخاطرة 1:{signal.risk_reward_ratio:.2f}"
+        bear_pt = (
+            f"دب (Bear): {'مخاطرة VIX مرتفعة' if (vix_level or 0) >= 24 else 'تقلب لحظي ضمن الحدود'}"
+        )
+        debate_note = f"{bull_pt} | {bear_pt} — " if self.config.enable_bull_bear_debate else ""
         summary = (
-            f"لجنة الوكلاء ({vote_line}): "
+            f"لجنة الوكلاء ({vote_line}): {debate_note}"
             f"{'موافقة على الدخول السريع' if approved else 'تأجيل الصفقة لعدم اكتمال التوافق'}."
         )
         return CommitteeDecision(
@@ -294,6 +299,11 @@ class MultiAgentCommittee:
 - إحصائيات الاستراتيجية: {json.dumps(strategy_stats, ensure_ascii=False)}
 - آخر الدروس: {json.dumps(recent_lessons[-3:], ensure_ascii=False)}
 
+طبّق مناظرة سريعة بين:
+- وكيل المتفائلين (Bull): أقوى سبب لصعود السهم الآن.
+- وكيل المتشائمين / محامي الشيطان (Bear): أخطر فخ أو مقاومة قد تفشل الصفقة.
+ثم يحكم مدير المخاطر بالقرار النهائي.
+
 أعد JSON بهذا الشكل بالضبط:
 {{
   "approved": true,
@@ -302,7 +312,9 @@ class MultiAgentCommittee:
   "risk_vote": "APPROVE",
   "news_vote": "APPROVE",
   "learning_vote": "APPROVE",
-  "summary_ar": "ملخص واضح ومختصر بالعربية (جملتين كحد أقصى) يجمع رأي التحليل الفني والأخبار والمخاطر."
+  "bull_case_ar": "حجة الصعود في جملة واحدة",
+  "bear_case_ar": "مخاطرة الهبوط أو الفخ المحتمل في جملة واحدة",
+  "summary_ar": "ملخص الحكم النهائي بالعربية (جملتين كحد أقصى) يجمع المناظرة وقرار المخاطر."
 }}
 """
         data = self._call_llm_json(prompt)

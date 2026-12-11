@@ -81,6 +81,7 @@ class BotState(BaseModel):
     winning_trades_count: int = 0
     open_positions: dict[str, PositionState] = Field(default_factory=dict)
     disabled_strategies: list[str] = Field(default_factory=list)
+    day_trade_dates: list[str] = Field(default_factory=list)
 
 
 def load_state(

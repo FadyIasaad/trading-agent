@@ -20,6 +20,8 @@ class RiskConfig(BaseModel):
     max_stop_loss_pct: float = Field(default=1.5, gt=0.2, le=5.0)
     auto_breakeven_trigger: float = Field(default=0.5, ge=0.2, le=0.9)
     max_open_positions: int = Field(ge=1, le=10)
+    max_positions_per_sector: int = Field(default=1, ge=1, le=5)
+    enforce_pdt_guard: bool = True
     max_position_notional_pct: float = Field(gt=0.0, le=35.0)
     max_total_open_risk_pct: float = Field(gt=0.0, le=6.0)
     daily_loss_limit_pct: float = Field(gt=0.0, le=5.0)
@@ -78,6 +80,8 @@ class SpecializedAgentsConfig(BaseModel):
     enable_news_sentiment: bool = True
     enable_macro_vix: bool = True
     enable_mtf_filter: bool = True
+    enable_earnings_blackout: bool = True
+    earnings_blackout_days: int = Field(default=2, ge=0, le=7)
     vix_caution_threshold: float = Field(default=24.0, gt=10.0)
     vix_panic_threshold: float = Field(default=32.0, gt=15.0)
 
@@ -96,6 +100,7 @@ class AIAdvisorConfig(BaseModel):
     provider: Literal["gemini", "openai"] = "gemini"
     model: str = "gemini-2.5-flash"
     allow_ai_veto: bool = True
+    enable_bull_bear_debate: bool = True
     timeout_seconds: int = Field(default=15, ge=5, le=60)
 
 

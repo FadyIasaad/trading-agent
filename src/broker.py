@@ -154,6 +154,9 @@ class AlpacaBroker(BaseBroker):
 
         if self.order_type == "limit":
             limit_price = round(reference_price * (1.0 + self.max_slippage_pct / 100.0), 2)
+            if use_bracket and take_profit is not None and stop_loss is not None:
+                limit_price = min(limit_price, round(take_profit - 0.02, 2))
+                limit_price = max(limit_price, round(stop_loss + 0.02, 2))
             req = LimitOrderRequest(
                 symbol=symbol,
                 qty=qty,

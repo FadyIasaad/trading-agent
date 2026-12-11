@@ -13,17 +13,18 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from backtest.optimizer import load_optimized_params
+from backtest.optimizer import load_optimized_params, optimize_symbol
 from backtest.optimizer import main as optimizer_main
 from src.ai_agents import MultiAgentCommittee
 from src.config import load_settings
 from src.learning import LearningEngine
 from src.logger import SecretRedactingFilter
-from src.market_data import compute_indicators
+from src.market_data import compute_indicators, is_near_earnings
 from src.news_sentiment import NewsSentimentReport
 from src.notify import send_telegram_message
+from src.risk import can_open_in_sector, check_pdt_guard
 from src.run import main as run_main
-from src.state import is_halted, load_state
+from src.state import BotState, PositionState, is_halted, load_state
 from src.strategies import evaluate_exit, evaluate_symbol_signals
 
 
@@ -99,11 +100,17 @@ def test_excessive_risk_rejected(tmp_path: Path) -> None:
         load_settings(bad_cfg)
 
 
-def test_default_state_valid() -> None:
-    state = load_state("state/state.json")
-    assert state.schema_version == 2
-    assert state.cash == 10000.0
-    assert state.open_positions == {}
+def test_default_state_valid(tmp_path: Path) -> None:
+    live_state = load_state("state/state.json")
+    assert live_state.schema_version >= 2
+    assert live_state.equity > 0.0
+    assert live_state.cash >= 0.0
+    assert isinstance(live_state.open_positions, dict)
+
+    fresh_state = load_state(tmp_path / "missing_state.json", initial_capital=10000.0)
+    assert fresh_state.schema_version == 2
+    assert fresh_state.cash == 10000.0
+    assert fresh_state.open_positions == {}
 
 
 def test_halt_detection(tmp_path: Path) -> None:
@@ -261,3 +268,64 @@ def test_end_to_end_sniper_open_breakeven_and_close(tmp_path: Path, monkeypatch:
     state_after_close = load_state(state_file)
     assert state_after_close.closed_trades_count == 1
     assert state_after_close.total_realized_pnl > 0
+
+
+def test_sector_correlation_cap_blocks_same_sector() -> None:
+    pos = PositionState(
+        symbol="NVDA",
+        strategy="trend_following",
+        regime="TRENDING_UP",
+        qty=5.0,
+        entry_price=120.0,
+        stop_loss=118.0,
+        take_profit=124.0,
+        trailing_stop=118.0,
+        entry_time_utc="2026-12-10T15:00:00+00:00",
+        entry_time_local="2026-12-10 17:00",
+        entry_time_ny="2026-12-10 10:00",
+    )
+    state = BotState(open_positions={"NVDA": pos})
+    assert can_open_in_sector("AMD", state, max_per_sector=1) is False
+    assert can_open_in_sector("GLD", state, max_per_sector=1) is True
+
+
+def test_pdt_guard_blocks_fourth_day_trade_under_25k() -> None:
+    settings = load_settings("config/settings.yaml")
+    state = BotState(
+        equity=12000.0,
+        day_trade_dates=["2026-12-08", "2026-12-09", "2026-12-10"],
+    )
+    ok_alpaca, reason = check_pdt_guard(state, broker="alpaca", today_ny="2026-12-10", risk_cfg=settings.risk)
+    assert ok_alpaca is False
+    assert "PDT" in reason
+
+    ok_paper, _ = check_pdt_guard(state, broker="local_paper", today_ny="2026-12-10", risk_cfg=settings.risk)
+    assert ok_paper is True
+
+    state.equity = 30000.0
+    ok_large, _ = check_pdt_guard(state, broker="alpaca", today_ny="2026-12-10", risk_cfg=settings.risk)
+    assert ok_large is True
+
+
+def test_earnings_blackout_blocks_near_date() -> None:
+    tomorrow_ts = (datetime.now(timezone.utc).timestamp()) + 86400
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "quoteSummary": {
+            "result": [{"calendarEvents": {"earnings": {"earningsDate": [{"raw": tomorrow_ts}]}}}]
+        }
+    }
+    with patch("src.market_data.requests.get", return_value=mock_resp):
+        blocked, earn_date = is_near_earnings("AAPL", blackout_days=2)
+    assert blocked is True
+    assert len(earn_date) == 10
+
+
+def test_walk_forward_optimizer_records_oos_metrics() -> None:
+    settings = load_settings("config/settings.yaml")
+    df = compute_indicators(_make_fast_uptrend_df(bars=220))
+    res = optimize_symbol(df, settings)
+    assert "oos_profit_factor" in res
+    assert "oos_win_rate" in res
+    assert "walk_forward_passed" in res
