@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "",
+  "updated_at": "2026-12-11T09:16:03.756976+00:00",
   "strategies": {
     "trend_following": {
       "total_trades": 0,
@@ -14,13 +14,16 @@
       "disabled": false
     },
     "mean_reversion": {
-      "total_trades": 0,
+      "total_trades": 2,
       "wins": 0,
-      "losses": 0,
+      "losses": 2,
       "gross_profit": 0.0,
-      "gross_loss": 0.0,
-      "total_pnl": 0.0,
-      "r_multiples": [],
+      "gross_loss": 70.09,
+      "total_pnl": -70.09,
+      "r_multiples": [
+        -1.0,
+        -1.72
+      ],
       "weight": 1.0,
       "disabled": false
     },
@@ -36,5 +39,26 @@
       "disabled": false
     }
   },
-  "recent_lessons": []
+  "recent_lessons": [
+    {
+      "timestamp": "2026-12-11T09:16:03.146640+00:00",
+      "symbol": "SHOP",
+      "strategy": "mean_reversion",
+      "pnl_usd": -36.16,
+      "pnl_pct": -1.52,
+      "r_multiple": -1.0,
+      "reason": "TIME_STOP",
+      "lesson_ar": "الصفقة استغرقت المدة المحددة دون اختراق قوي؛ سيتم إعطاء أولوية أعلى للزخم والسيولة."
+    },
+    {
+      "timestamp": "2026-12-11T09:16:03.756949+00:00",
+      "symbol": "AMZN",
+      "strategy": "mean_reversion",
+      "pnl_usd": -33.93,
+      "pnl_pct": -1.49,
+      "r_multiple": -1.72,
+      "reason": "STOP_LOSS",
+      "lesson_ar": "جاري جمع البيانات (2/3 صفقات) قبل تعديل أوزان الاستراتيجية."
+    }
+  ]
 }
