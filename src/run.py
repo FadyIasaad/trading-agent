@@ -214,8 +214,11 @@ def main(
             send_telegram_message(msg)
         return 1
 
-    # Stage C: Resolve previously logged PENDING shadow signals
+    # Stage C: Resolve previously logged PENDING shadow signals & sync multi-source learning
     resolve_pending_shadow_signals(enriched_data, now_utc, shadow_path=shadow_path)
+    learned_new = learning.sync_from_shadow_and_outcomes(shadow_path=shadow_path)
+    if learned_new > 0:
+        logger.info("LearningEngine ingested %d new resolved shadow/lab outcomes.", learned_new)
 
     # Forward Lab (B1/B2): Record V0-V8 variant signals + Random Twins on new closed bars
     spy_above_ema50 = True
@@ -318,6 +321,8 @@ def main(
                 mae_pct=mae_pct,
                 mfe_pct=mfe_pct,
                 ai_lesson_ar=ai_lesson,
+                regime=pos.regime,
+                hour_ny=now_ny_dt.hour,
             )
             state.disabled_strategies = learning.get_disabled_strategies()
 
@@ -473,6 +478,7 @@ def main(
                 news_report = fetch_news_sentiment(sig.symbol)
 
             strat_stats = learning.get_strategy_summary(sig.strategy)
+            ctx_insights = learning.get_context_insights(sig.strategy, sig.regime, now_ny_dt.hour)
             decision = committee.review_signal(
                 signal=sig,
                 strategy_stats=strat_stats,
@@ -481,6 +487,7 @@ def main(
                 max_open_positions=settings.risk.max_open_positions,
                 news_report=news_report,
                 vix_level=vix_level,
+                context_insights=ctx_insights,
             )
             votes_dump = [{"agent": v.agent_name_ar, "vote": v.vote, "score": v.score} for v in decision.votes]
             if not decision.approved:

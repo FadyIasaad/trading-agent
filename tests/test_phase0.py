@@ -548,3 +548,96 @@ def test_block_bootstrap_and_holm_correction() -> None:
     adj = holm_bonferroni_adjust({"V0": 0.01, "V1": 0.04})
     assert adj["V0"] == 0.02
     assert adj["V1"] == 0.04
+
+
+def test_ai_committee_fallback_chain_gemini_to_groq(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "fake_gem")
+    monkeypatch.setenv("GROQ_API_KEY", "fake_groq")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    settings = load_settings("config/settings.yaml")
+    committee = MultiAgentCommittee(settings.ai_advisor, settings.specialized_agents)
+    assert committee.has_llm is True
+
+    calls: list[str] = []
+
+    def fake_post(url: str, **kwargs: object) -> MagicMock:
+        calls.append(url)
+        resp = MagicMock()
+        if "generativelanguage.googleapis.com" in url:
+            resp.raise_for_status.side_effect = RuntimeError("429 Quota exceeded")
+            return resp
+        resp.raise_for_status.return_value = None
+        resp.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": '{"approved": true, "confidence_delta": 0.04, "summary_ar": "موافقة Groq."}'
+                    }
+                }
+            ]
+        }
+        return resp
+
+    with patch("src.ai_agents.requests.post", side_effect=fake_post):
+        out = committee._call_llm_json("test prompt")
+
+    assert out is not None
+    assert out["approved"] is True
+    assert committee.last_provider_used == "groq:llama-3.3-70b"
+    assert any("api.groq.com" in u for u in calls)
+
+
+def test_learning_sync_shadow_outcomes_and_bayesian_insights(tmp_path: Path) -> None:
+    settings = load_settings("config/settings.yaml")
+    learn_file = tmp_path / "learning.json"
+    shadow_file = tmp_path / "shadow_signals.csv"
+    outcomes_file = tmp_path / "outcomes.csv"
+
+    shadow_file.write_text(
+        "timestamp_utc,session_hour_ny,symbol,strategy,regime,decision,r_multiple,outcome_status\n"
+        "2026-12-10T15:00:00Z,10,NVDA,trend_following,TRENDING_UP,VETO_COMMITTEE,-1.0,RESOLVED\n"
+        "2026-12-10T15:15:00Z,10,AAPL,trend_following,TRENDING_UP,TAKEN,1.8,RESOLVED\n",
+        encoding="utf-8",
+    )
+    outcomes_file.write_text(
+        "signal_id,variant,R_net\n"
+        "sig1,V1,1.25\n",
+        encoding="utf-8",
+    )
+
+    engine = LearningEngine(settings.learning, path=learn_file)
+    added = engine.sync_from_shadow_and_outcomes(shadow_path=shadow_file, outcomes_path=outcomes_file)
+    assert added == 3
+    assert engine.memory.shadow_stats["vetoed_would_lose"] == 1
+    assert engine.memory.shadow_stats["resolved_wins"] == 1
+
+    insights = engine.get_context_insights("trend_following", "TRENDING_UP", 10)
+    assert insights["hour_trades"] == 2
+    assert 40.0 < insights["hour_bayesian_win_rate_pct"] < 60.0
+    assert len(engine.get_playbook_rules()) >= 5
+
+    # Re-syncing same files must not double-count
+    added_again = engine.sync_from_shadow_and_outcomes(shadow_path=shadow_file, outcomes_path=outcomes_file)
+    assert added_again == 0
+
+
+def test_backtest_swing_etf_handles_daily_bars() -> None:
+    from research.backfill_and_swing import backtest_swing_etf
+
+    settings = load_settings("config/settings.yaml")
+    dates = pd.date_range("2025-01-01", periods=240, freq="1D", tz="UTC")
+    closes = np.linspace(400.0, 480.0, 240)
+    df = pd.DataFrame(
+        {
+            "timestamp": dates,
+            "open": closes * 0.998,
+            "high": closes * 1.005,
+            "low": closes * 0.995,
+            "close": closes,
+            "volume": np.full(240, 5_000_000.0),
+        }
+    )
+    results = backtest_swing_etf("SPY", df, df, settings, timeframe="1D")
+    assert isinstance(results, list)

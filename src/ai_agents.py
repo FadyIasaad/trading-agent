@@ -1,4 +1,4 @@
-"""Multi-Agent AI Trading Committee (Technical, Macro/VIX Risk, News Sentiment, Self-Learning, Manager)."""
+"""Multi-Agent AI Trading Committee with automatic multi-provider LLM fallback and book-grounded prompts."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Any, Optional
 import requests
 
 from src.config import AIAdvisorConfig, SpecializedAgentsConfig
+from src.learning import TRADING_BOOKS_PLAYBOOK
 from src.logger import get_logger
 from src.news_sentiment import NewsSentimentReport
 from src.strategies import MTF_NAMES_AR, REGIME_NAMES_AR, STRATEGY_NAMES_AR, TradeSignal
@@ -33,6 +34,7 @@ class CommitteeDecision:
     used_llm: bool
     votes: list[AgentVote] = field(default_factory=list)
     summary_ar: str = ""
+    provider_used: str = "deterministic"
 
 
 class MultiAgentCommittee:
@@ -43,7 +45,9 @@ class MultiAgentCommittee:
       3. Financial News Sentiment Agent (وكيل الأخبار ومشاعر السوق)
       4. Self-Learning Critic Agent (وكيل التطوير الذاتي)
       5. Portfolio Manager Judge Agent (وكيل مدير المحفظة)
-    Uses Gemini or OpenAI LLM when API key is available, with deterministic multi-agent fallback.
+
+    Fallback chain if primary AI quota is exhausted (429) or fails:
+      Gemini primary -> Gemini 2.0 Flash -> OpenAI -> Groq -> OpenRouter -> Deterministic Committee.
     """
 
     def __init__(
@@ -55,16 +59,15 @@ class MultiAgentCommittee:
         self.specialized_cfg = specialized_cfg or SpecializedAgentsConfig()
         self.gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
         self.openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+        self.groq_key = os.getenv("GROQ_API_KEY", "").strip()
+        self.openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+        self.last_provider_used: str = "deterministic"
 
     @property
     def has_llm(self) -> bool:
         if not self.config.enabled:
             return False
-        if self.config.provider == "gemini" and self.gemini_key:
-            return True
-        if self.config.provider == "openai" and self.openai_key:
-            return True
-        return bool(self.gemini_key or self.openai_key)
+        return bool(self.gemini_key or self.openai_key or self.groq_key or self.openrouter_key)
 
     def _deterministic_committee(
         self,
@@ -74,6 +77,7 @@ class MultiAgentCommittee:
         max_open_positions: int,
         news_report: Optional[NewsSentimentReport] = None,
         vix_level: Optional[float] = None,
+        context_insights: Optional[dict[str, Any]] = None,
     ) -> CommitteeDecision:
         """Built-in 5-agent voting logic that works reliably with zero external API keys."""
         snap = signal.indicators_snapshot
@@ -165,11 +169,20 @@ class MultiAgentCommittee:
                 news_vote = AgentVote("الأخبار", "APPROVE", 0.72, "الأخبار محايدة ومستقرة.")
             votes.append(news_vote)
 
-        # Agent 4: Self-Learning Critic Agent
+        # Agent 4: Self-Learning Critic Agent (incorporates Bayesian hour/regime history)
         total_trades = int(strategy_stats.get("total_trades", 0))
         pf = float(strategy_stats.get("profit_factor", 1.0))
+        hour_trades = int((context_insights or {}).get("hour_trades", 0))
+        hour_wr = float((context_insights or {}).get("hour_bayesian_win_rate_pct", 50.0))
         if total_trades >= 3 and pf < 0.85:
             learn_vote = AgentVote("التعلم الذاتي", "CAUTION", 0.45, f"معامل الربح منخفض ({pf:.2f}).")
+        elif hour_trades >= 8 and hour_wr < 38.0:
+            learn_vote = AgentVote(
+                "التعلم الذاتي",
+                "CAUTION",
+                0.48,
+                f"أداء الساعة تاريخياً ضعيف (نجاح بايزي {hour_wr:.0f}%).",
+            )
         elif total_trades >= 3 and pf >= 1.25:
             learn_vote = AgentVote("التعلم الذاتي", "APPROVE", 0.90, f"سجل قوي (PF={pf:.2f}).")
         else:
@@ -202,55 +215,100 @@ class MultiAgentCommittee:
             used_llm=False,
             votes=votes,
             summary_ar=summary,
+            provider_used="deterministic",
         )
 
-    def _call_llm_json(self, prompt: str) -> dict[str, Any] | None:
-        """Call configured LLM (Gemini or OpenAI) and parse strict JSON response."""
-        try:
-            if (self.config.provider == "gemini" and self.gemini_key) or (
-                not self.openai_key and self.gemini_key
-            ):
-                url = (
-                    f"https://generativelanguage.googleapis.com/v1beta/models/"
-                    f"{self.config.model}:generateContent?key={self.gemini_key}"
-                )
-                payload = {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "temperature": 0.2,
-                        "responseMimeType": "application/json",
-                    },
-                }
-                resp = requests.post(url, json=payload, timeout=self.config.timeout_seconds)
-                resp.raise_for_status()
-                text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-            elif self.openai_key:
-                url = "https://api.openai.com/v1/chat/completions"
-                headers = {
-                    "Authorization": f"Bearer {self.openai_key}",
-                    "Content-Type": "application/json",
-                }
-                payload = {
-                    "model": self.config.model if "gpt" in self.config.model else "gpt-4o-mini",
-                    "temperature": 0.2,
-                    "response_format": {"type": "json_object"},
-                    "messages": [{"role": "user", "content": prompt}],
-                }
-                resp = requests.post(
-                    url, headers=headers, json=payload, timeout=self.config.timeout_seconds
-                )
-                resp.raise_for_status()
-                text = resp.json()["choices"][0]["message"]["content"]
-            else:
-                return None
+    def _call_gemini(self, prompt: str, model_name: str) -> str:
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model_name}:generateContent?key={self.gemini_key}"
+        )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.2,
+                "responseMimeType": "application/json",
+            },
+        }
+        resp = requests.post(url, json=payload, timeout=self.config.timeout_seconds)
+        resp.raise_for_status()
+        return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
 
-            match = re.search(r"\{.*\}", text, re.DOTALL)
-            if not match:
-                return None
-            return json.loads(match.group(0))
-        except Exception as exc:
-            logger.warning("AI Agents LLM call failed (%s); falling back to quantitative committee.", exc)
-            return None
+    def _call_openai_compat(self, url: str, api_key: str, model_name: str, prompt: str) -> str:
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "model": model_name,
+            "temperature": 0.2,
+            "response_format": {"type": "json_object"},
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        resp = requests.post(url, headers=headers, json=payload, timeout=self.config.timeout_seconds)
+        resp.raise_for_status()
+        return resp.json()["choices"][0]["message"]["content"]
+
+    def _call_llm_json(self, prompt: str) -> dict[str, Any] | None:
+        """Try primary LLM and automatically fall back across alternative free/paid providers."""
+        providers: list[tuple[str, Any]] = []
+
+        openai_url = "https://api.openai.com/v1/chat/completions"
+        groq_url = "https://api.groq.com/openai/v1/chat/completions"
+        or_url = "https://openrouter.ai/api/v1/chat/completions"
+
+        if self.config.provider == "openai" and self.openai_key:
+            model_oa = self.config.model if "gpt" in self.config.model else "gpt-4o-mini"
+            providers.append(
+                ("openai", lambda m=model_oa: self._call_openai_compat(openai_url, self.openai_key, m, prompt))
+            )
+
+        if self.gemini_key:
+            providers.append((f"gemini:{self.config.model}", lambda m=self.config.model: self._call_gemini(prompt, m)))
+            if self.config.model != "gemini-2.0-flash":
+                providers.append(("gemini:gemini-2.0-flash", lambda: self._call_gemini(prompt, "gemini-2.0-flash")))
+
+        if self.openai_key and self.config.provider != "openai":
+            providers.append(
+                (
+                    "openai:gpt-4o-mini",
+                    lambda: self._call_openai_compat(openai_url, self.openai_key, "gpt-4o-mini", prompt),
+                )
+            )
+
+        if self.groq_key:
+            providers.append(
+                (
+                    "groq:llama-3.3-70b",
+                    lambda: self._call_openai_compat(groq_url, self.groq_key, "llama-3.3-70b-versatile", prompt),
+                )
+            )
+
+        if self.openrouter_key:
+            providers.append(
+                (
+                    "openrouter:llama-3.3-70b-free",
+                    lambda: self._call_openai_compat(
+                        or_url, self.openrouter_key, "meta-llama/llama-3.3-70b-instruct:free", prompt
+                    ),
+                )
+            )
+
+        for provider_name, caller in providers:
+            try:
+                text = caller()
+                match = re.search(r"\{.*\}", text, re.DOTALL)
+                if not match:
+                    raise ValueError("No JSON object found in LLM response")
+                parsed = json.loads(match.group(0))
+                self.last_provider_used = provider_name
+                return parsed
+            except Exception as exc:
+                logger.warning("LLM provider '%s' failed (%s); trying next fallback.", provider_name, exc)
+                continue
+
+        self.last_provider_used = "deterministic"
+        return None
 
     def review_signal(
         self,
@@ -261,6 +319,7 @@ class MultiAgentCommittee:
         max_open_positions: int,
         news_report: Optional[NewsSentimentReport] = None,
         vix_level: Optional[float] = None,
+        context_insights: Optional[dict[str, Any]] = None,
     ) -> CommitteeDecision:
         """Run the Multi-Agent AI Committee review on a candidate fast trade signal."""
         base_decision = self._deterministic_committee(
@@ -270,6 +329,7 @@ class MultiAgentCommittee:
             max_open_positions,
             news_report=news_report,
             vix_level=vix_level,
+            context_insights=context_insights,
         )
         if not self.has_llm:
             return base_decision
@@ -279,11 +339,16 @@ class MultiAgentCommittee:
             if news_report
             else "غير متوفرة"
         )
+        playbook_txt = "\n".join(f"  - {rule}" for rule in TRADING_BOOKS_PLAYBOOK)
+        context_txt = json.dumps(context_insights or {}, ensure_ascii=False)
         prompt = f"""أنت لجنة وكلاء ذكاء اصطناعي متخصصة في التداول السريع تضم:
 1) وكيل التحليل الفني
 2) وكيل المخاطر ومؤشر الخوف VIX
 3) وكيل الأخبار ومشاعر السوق المالية
-4) وكيل التعلم الذاتي
+4) وكيل التعلم الذاتي (يتعلم من الصفقات الحقيقية، إشارات الشادو المرفوضة، الساعات، والكتب الكمية)
+
+قواعد الكتب الكمية المعتمدة (Playbook):
+{playbook_txt}
 
 قيّم فرصة التداول السريعة التالية وأعد JSON فقط بدون أي نص إضافي:
 - السهم: {signal.symbol} | الاستراتيجية: {STRATEGY_NAMES_AR.get(signal.strategy, signal.strategy)}
@@ -297,7 +362,8 @@ class MultiAgentCommittee:
 - المؤشرات: {json.dumps(signal.indicators_snapshot, ensure_ascii=False)}
 - أسباب الدخول: {json.dumps(signal.reasons_ar, ensure_ascii=False)}
 - إحصائيات الاستراتيجية: {json.dumps(strategy_stats, ensure_ascii=False)}
-- آخر الدروس: {json.dumps(recent_lessons[-3:], ensure_ascii=False)}
+- سياق الساعات والأنظمة والـ Shadow (بايزي): {context_txt}
+- آخر الدروس: {json.dumps(recent_lessons[-5:], ensure_ascii=False)}
 
 طبّق مناظرة سريعة بين:
 - وكيل المتفائلين (Bull): أقوى سبب لصعود السهم الآن.
@@ -341,6 +407,7 @@ class MultiAgentCommittee:
             used_llm=True,
             votes=votes,
             summary_ar=summary_ar,
+            provider_used=self.last_provider_used,
         )
 
     def reflect_on_closed_trade(
