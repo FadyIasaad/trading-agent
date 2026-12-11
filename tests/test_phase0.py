@@ -15,15 +15,20 @@ from pydantic import ValidationError
 
 from backtest.optimizer import load_optimized_params, optimize_symbol
 from backtest.optimizer import main as optimizer_main
+from research.outcomes import resolve_triple_barrier
+from research.shadow import record_variant_signal
+from research.stats import block_bootstrap_ci, holm_bonferroni_adjust
+from research.variants import evaluate_variants_for_symbol
 from src.ai_agents import MultiAgentCommittee
 from src.config import load_settings
 from src.learning import LearningEngine
 from src.logger import SecretRedactingFilter
-from src.market_data import compute_indicators, is_near_earnings
+from src.market_data import compute_indicators, filter_closed_bars, is_near_earnings, is_us_market_open
 from src.news_sentiment import NewsSentimentReport
 from src.notify import send_telegram_message
 from src.risk import can_open_in_sector, check_pdt_guard
 from src.run import main as run_main
+from src.shadow import log_shadow_signal, resolve_pending_shadow_signals
 from src.state import BotState, PositionState, is_halted, load_state
 from src.strategies import evaluate_exit, evaluate_symbol_signals
 
@@ -211,6 +216,8 @@ def test_end_to_end_sniper_open_breakeven_and_close(tmp_path: Path, monkeypatch:
     journal_file = tmp_path / "journal.csv"
     opt_file = tmp_path / "optimized_params.json"
     halt_file = tmp_path / "HALT"
+    shadow_file = tmp_path / "shadow_signals.csv"
+    lab_file = tmp_path / "lab_signals.csv"
 
     df_open = _make_fast_uptrend_df()
     sent_messages: list[str] = []
@@ -228,6 +235,8 @@ def test_end_to_end_sniper_open_breakeven_and_close(tmp_path: Path, monkeypatch:
             journal_path=str(journal_file),
             optimized_path=str(opt_file),
             halt_path=str(halt_file),
+            shadow_path=str(shadow_file),
+            lab_signals_path=str(lab_file),
             market_data_override={"NVDA": df_open},
         )
     assert code1 == 0
@@ -262,6 +271,8 @@ def test_end_to_end_sniper_open_breakeven_and_close(tmp_path: Path, monkeypatch:
             journal_path=str(journal_file),
             optimized_path=str(opt_file),
             halt_path=str(halt_file),
+            shadow_path=str(shadow_file),
+            lab_signals_path=str(lab_file),
             market_data_override={"NVDA": df_close},
         )
     assert code2 == 0
@@ -289,15 +300,16 @@ def test_sector_correlation_cap_blocks_same_sector() -> None:
     assert can_open_in_sector("GLD", state, max_per_sector=1) is True
 
 
-def test_pdt_guard_blocks_fourth_day_trade_under_25k() -> None:
+def test_pdt_guard_disabled_by_default_in_2026() -> None:
     settings = load_settings("config/settings.yaml")
+    assert settings.risk.enforce_pdt_guard is False
+    assert settings.execution.use_optimized_params is False
     state = BotState(
         equity=12000.0,
         day_trade_dates=["2026-12-08", "2026-12-09", "2026-12-10"],
     )
-    ok_alpaca, reason = check_pdt_guard(state, broker="alpaca", today_ny="2026-12-10", risk_cfg=settings.risk)
-    assert ok_alpaca is False
-    assert "PDT" in reason
+    ok_alpaca, _ = check_pdt_guard(state, broker="alpaca", today_ny="2026-12-10", risk_cfg=settings.risk)
+    assert ok_alpaca is True
 
     ok_paper, _ = check_pdt_guard(state, broker="local_paper", today_ny="2026-12-10", risk_cfg=settings.risk)
     assert ok_paper is True
@@ -329,3 +341,210 @@ def test_walk_forward_optimizer_records_oos_metrics() -> None:
     assert "oos_profit_factor" in res
     assert "oos_win_rate" in res
     assert "walk_forward_passed" in res
+
+
+def test_market_hours_gate_weekend_and_afterhours() -> None:
+    # Saturday 16:00 UTC -> closed
+    sat = datetime(2026, 12, 12, 16, 0, tzinfo=timezone.utc)
+    open_sat, _ = is_us_market_open(sat)
+    assert open_sat is False
+
+    # Thursday 09:16 UTC (04:16 EST) -> closed
+    early = datetime(2026, 12, 10, 9, 16, tzinfo=timezone.utc)
+    open_early, _ = is_us_market_open(early)
+    assert open_early is False
+
+    # Thursday 16:00 UTC (11:00 EST) -> open
+    midday = datetime(2026, 12, 10, 16, 0, tzinfo=timezone.utc)
+    open_mid, _ = is_us_market_open(midday)
+    assert open_mid is True
+
+
+def test_filter_closed_bars_drops_forming_bar() -> None:
+    df = _make_fast_uptrend_df(bars=40)
+    last_ts = df["timestamp"].iloc[-1].to_pydatetime()
+    # Pretend now_utc is only 5 minutes after the last bar started -> last bar is still forming
+    now_utc = last_ts + pd.Timedelta(minutes=5)
+    closed = filter_closed_bars(df, "15m", now_utc)
+    assert len(closed) == len(df) - 1
+
+
+def test_multi_bar_exit_catches_missed_stop_loss() -> None:
+    settings = load_settings("config/settings.yaml")
+    df = compute_indicators(_make_fast_uptrend_df(bars=60))
+    entry_ts = df["timestamp"].iloc[-4].to_pydatetime()
+    pos = PositionState(
+        symbol="AAPL",
+        strategy="trend_following",
+        regime="TRENDING_UP",
+        qty=10.0,
+        entry_price=110.0,
+        stop_loss=108.0,
+        take_profit=120.0,
+        trailing_stop=108.0,
+        entry_time_utc=entry_ts.isoformat(),
+        entry_time_local="2026-12-01 17:00",
+        entry_time_ny="2026-12-01 10:00",
+        last_checked_utc=entry_ts.isoformat(),
+    )
+    # Bar -3 breached stop_loss=108.0 even though bar -1 bounced above 110
+    df.loc[df.index[-3], "open"] = 109.0
+    df.loc[df.index[-3], "low"] = 107.2
+    df.loc[df.index[-1], "low"] = 111.0
+    df.loc[df.index[-1], "close"] = 112.0
+
+    dec = evaluate_exit(pos, df, settings, df["timestamp"].iloc[-1].to_pydatetime())
+    assert dec.should_exit is True
+    assert dec.reason_code == "STOP_LOSS"
+    assert dec.exit_price == 108.0
+
+
+def test_shadow_trading_logs_and_resolves_outcomes(tmp_path: Path) -> None:
+    shadow_file = tmp_path / "shadow.csv"
+    df = compute_indicators(_make_fast_uptrend_df(bars=50))
+    sig_ts = df["timestamp"].iloc[-5].to_pydatetime()
+    entry = float(df["close"].iloc[-5])
+    target = round(entry + 0.5, 2)
+    stop = round(entry - 5.0, 2)
+
+    df.loc[df.index[-3], "high"] = target + 1.0
+
+    sig_id = log_shadow_signal(
+        timestamp_utc=sig_ts,
+        session_hour_ny=11,
+        symbol="NVDA",
+        strategy="trend_following",
+        regime="TRENDING_UP",
+        features={"rsi_14": 55.0},
+        decision="VETO_SECTOR",
+        committee_votes=[],
+        confidence=0.82,
+        planned_entry=entry,
+        planned_stop=stop,
+        planned_target=target,
+        max_hold_hours=4,
+        shadow_path=shadow_file,
+    )
+    assert sig_id.startswith("SIG-")
+    resolved = resolve_pending_shadow_signals(
+        {"NVDA": df},
+        df["timestamp"].iloc[-1].to_pydatetime(),
+        shadow_path=shadow_file,
+    )
+    assert resolved == 1
+    content = shadow_file.read_text(encoding="utf-8")
+    assert "TP_FIRST" in content
+
+
+def test_forward_lab_variants_and_idempotent_shadow(tmp_path: Path) -> None:
+    settings = load_settings("config/settings.yaml")
+    df = compute_indicators(_make_fast_uptrend_df(bars=120))
+    now_utc = df["timestamp"].iloc[-1].to_pydatetime()
+    variants = evaluate_variants_for_symbol(
+        symbol="SPY",
+        df=df,
+        settings=settings,
+        now_utc=now_utc,
+        daily_bias="BULLISH",
+        spy_above_ema50=True,
+        timeframe="15m",
+    )
+    assert len(variants) >= 1
+    sig_file = tmp_path / "signals.csv"
+    var_id, sig = variants[0]
+    ids1 = record_variant_signal(
+        ts_bar_close=now_utc,
+        time_bucket=11,
+        variant=var_id,
+        signal=sig,
+        num_twins=3,
+        signals_path=sig_file,
+    )
+    assert len(ids1) == 4  # 1 main signal + 3 random twins
+    # Idempotency: recording same bar + variant again writes nothing
+    ids2 = record_variant_signal(
+        ts_bar_close=now_utc,
+        time_bucket=11,
+        variant=var_id,
+        signal=sig,
+        num_twins=3,
+        signals_path=sig_file,
+    )
+    assert ids2 == []
+
+
+def test_triple_barrier_sl_first_tie_break_and_gap_and_timeout() -> None:
+    base_ts = datetime(2026, 12, 10, 15, 0, tzinfo=timezone.utc)
+
+    # 1. Both SL and TP touched in same bar -> SL must win conservatively
+    df_tie = pd.DataFrame(
+        {
+            "timestamp": [base_ts, base_ts + pd.Timedelta(minutes=15)],
+            "open": [100.0, 100.0],
+            "high": [101.0, 105.0],
+            "low": [99.5, 97.0],
+            "close": [100.0, 102.0],
+            "volume": [1000.0, 1000.0],
+        }
+    )
+    sig_row = {
+        "signal_id": "S1",
+        "ts_bar_close": base_ts.isoformat(),
+        "entry_ref": 100.0,
+        "stop": 98.0,
+        "target": 104.0,
+        "max_hold_hours": 4,
+        "cost_bps_assumed": 2.0,
+        "is_twin": "false",
+        "twin_of": "",
+    }
+    res_tie = resolve_triple_barrier(signal_row=sig_row, bars_df=df_tie)
+    assert res_tie is not None
+    assert res_tie["exit_reason"] == "SL"
+
+    # 2. Gap down through stop on bar after entry -> exits at gap open (< stop)
+    df_gap = pd.DataFrame(
+        {
+            "timestamp": [
+                base_ts,
+                base_ts + pd.Timedelta(minutes=15),
+                base_ts + pd.Timedelta(minutes=30),
+            ],
+            "open": [100.0, 100.0, 96.0],
+            "high": [101.0, 100.5, 97.0],
+            "low": [99.5, 99.5, 95.5],
+            "close": [100.0, 100.0, 96.5],
+            "volume": [1000.0, 1000.0, 1000.0],
+        }
+    )
+    res_gap = resolve_triple_barrier(signal_row=sig_row, bars_df=df_gap)
+    assert res_gap is not None
+    assert res_gap["exit_reason"] == "SL"
+    assert res_gap["exit_px"] == 96.0
+
+    # 3. Time timeout when neither SL nor TP hit
+    df_time = pd.DataFrame(
+        {
+            "timestamp": [
+                base_ts,
+                base_ts + pd.Timedelta(minutes=15),
+                base_ts + pd.Timedelta(hours=5),
+            ],
+            "open": [100.0, 100.0, 101.0],
+            "high": [101.0, 101.0, 101.5],
+            "low": [99.5, 99.5, 100.5],
+            "close": [100.0, 100.5, 101.2],
+            "volume": [1000.0, 1000.0, 1000.0],
+        }
+    )
+    res_time = resolve_triple_barrier(signal_row=sig_row, bars_df=df_time)
+    assert res_time is not None
+    assert res_time["exit_reason"] == "TIME"
+
+
+def test_block_bootstrap_and_holm_correction() -> None:
+    mean_v, ci_lo, ci_hi = block_bootstrap_ci([0.2, 0.4, 0.1, 0.3, 0.5], n_boot=300)
+    assert ci_lo <= mean_v <= ci_hi
+    adj = holm_bonferroni_adjust({"V0": 0.01, "V1": 0.04})
+    assert adj["V0"] == 0.02
+    assert adj["V1"] == 0.04

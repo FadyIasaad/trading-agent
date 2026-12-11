@@ -122,6 +122,9 @@ timeframe: 15m # فحص كل 15 دقيقة متزامن مع إغلاق كل ش�
 schedule:
   min_minutes_after_open: 5
   max_minutes_after_open: 390
+  enforce_market_hours: true
+  flatten_before_close_minutes: 15
+  max_bar_age_minutes: 40
 
 risk:
   risk_per_trade_pct: 0.75
@@ -129,7 +132,7 @@ risk:
   auto_breakeven_trigger: 0.5 # عند تحقيق 50% من هدف الربح يُرفع وقف الخسارة تلقائياً لسعر الدخول
   max_open_positions: 3
   max_positions_per_sector: 1 # حد أقصى صفقة واحدة في نفس القطاع لمنع تركز المخاطر
-  enforce_pdt_guard: true # حماية حسابات Alpaca الأقل من 25,000$ من مخالفة التداول اليومي (PDT)
+  enforce_pdt_guard: false # تم إلغاء قاعدة PDT في 2026 ولا تمنع الصفقات
   max_position_notional_pct: 25.0
   max_total_open_risk_pct: 2.5
   daily_loss_limit_pct: 2.5
@@ -141,6 +144,7 @@ execution:
   entry_order_type: limit
   simulated_slippage_bps: 3.0
   simulated_fee_pct: 0.0
+  use_optimized_params: false # معطل مؤقتاً حتى يثبت المختبر الأمامي جدوى معاملات الـ Optimizer
   max_deep_candidates: 6 # تحليل عميق (أخبار + MTF + Gemini AI) لأقوى 6 مرشحين من الـ 100 سهم
 
 strategies:

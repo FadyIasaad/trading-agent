@@ -13,6 +13,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 class ScheduleConfig(BaseModel):
     min_minutes_after_open: int = Field(ge=0, le=60)
     max_minutes_after_open: int = Field(ge=30, le=420)
+    enforce_market_hours: bool = True
+    flatten_before_close_minutes: int = Field(default=15, ge=0, le=60)
+    max_bar_age_minutes: int = Field(default=40, ge=15, le=1440)
 
 
 class RiskConfig(BaseModel):
@@ -21,7 +24,7 @@ class RiskConfig(BaseModel):
     auto_breakeven_trigger: float = Field(default=0.5, ge=0.2, le=0.9)
     max_open_positions: int = Field(ge=1, le=10)
     max_positions_per_sector: int = Field(default=1, ge=1, le=5)
-    enforce_pdt_guard: bool = True
+    enforce_pdt_guard: bool = False
     max_position_notional_pct: float = Field(gt=0.0, le=35.0)
     max_total_open_risk_pct: float = Field(gt=0.0, le=6.0)
     daily_loss_limit_pct: float = Field(gt=0.0, le=5.0)
@@ -34,6 +37,7 @@ class ExecutionConfig(BaseModel):
     entry_order_type: Literal["limit", "market"] = "limit"
     simulated_slippage_bps: float = Field(default=3.0, ge=0.0, le=50.0)
     simulated_fee_pct: float = Field(default=0.0, ge=0.0, le=1.0)
+    use_optimized_params: bool = False
     max_deep_candidates: int = Field(default=6, ge=1, le=20)
 
 

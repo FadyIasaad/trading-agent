@@ -1,21 +1,11 @@
-# Trading Agent v3.0 FINAL (Fast High-Potential Trading + 5 AI Agents + Auto-Optimizer)
+# Trading Agent v5.2 (Stage A + Stage C)
 
-نظام تداول آلي متكامل يعمل على **GitHub Actions**، مصمم للصفقات القصيرة ذات البوتنشل الربحي العالي (مدة 4–5 ساعات على فريم `15m`) بدعم **لجنة من 5 وكلاء ذكاء اصطناعي (Gemini AI)** و**محرك تحسين ذاتي أسبوعي**.
+Automated US equities paper/live trading pipeline built with Python, GitHub Actions, Telegram alerts, and multi-agent verification.
 
----
-
-## المميزات الكاملة في الإصدار النهائي v3.0
-
-1. **صفقات قصيرة وبوتنشل ربح عالٍ (`config/settings.yaml`)**:
-   - يتابع أسرع الأسهم والصناديق سيولةً وحركةً (`NVDA, TSLA, AMD, META, QQQ, SPY, IWM, XLE`) على فريم **`15m`** بحد أقصى للاحتفاظ **4 إلى 5 ساعات** فقط، مع فحص آلي **كل 30 دقيقة** طوال ساعات السوق الأمريكي.
-2. **لجنة 5 وكلاء ذكاء اصطناعي متخصصين (`src/ai_agents.py`)**:
-   - **وكيل التحليل الفني** + **وكيل المخاطر ومؤشر الخوف VIX** + **وكيل الأخبار ومشاعر السوق (`src/news_sentiment.py`)** + **وكيل التعلم الذاتي** + **وكيل مدير المحفظة** مدعومين بـ **Gemini 2.5 Flash** عبر `GEMINI_API_KEY`.
-   - **فلتر الأطر الزمنية المتعددة (MTF)**: يطابق الدخول السريع مع الاتجاه اليومي العام.
-3. **محرك الاختبار التاريخي والتحسين الذاتي الأسبوعي (`backtest/optimizer.py`)**:
-   - يعمل تلقائياً كل يوم أحد (`.github/workflows/optimize.yml`) ليختبر أفضل إعدادات وقف الخسارة والهدف لكل سهم على حدة ويحفظها في `state/optimized_params.json`.
-4. **محرك التعلم الذاتي المستمر (`src/learning.py`)**:
-   - يعدّل أوزان الاستراتيجيات تلقائياً بعد كل صفقة مغلقة ويحفظ الدروس المستفادة في `state/learning.json` وسجل `state/journal.csv`.
-5. **رسائل تيليجرام عربية واضحة بدون إزعاج (`src/notify.py`)**:
-   - وقت الدخول المحدد + وقت الخروج المخطط بالساعة والدقيقة + نسبة الربح المتوقعة + حالة الأخبار ومؤشر VIX + رأي وكلاء Gemini AI، ثم رسالة النتيجة النهائية فور الإغلاق.
-6. **تداول تجريبي فوري + تحويل آمن للتداول الفعلي (Live)**:
-   - يعمل تجريبياً فوراً برصيد افتراضي `$10,000` بدون أي وسيط، وللتحويل الفعلي على Alpaca عدّل `mode: live` و `broker: alpaca` و `live_trading_confirmed: true` وأضف مفاتيح Alpaca و `ALLOW_LIVE_TRADING=true` في GitHub Secrets.
+## Current Version & Architecture (v5.2)
+- **CI Separation (`.github/workflows/ci.yml`):** Lint (`ruff`) and tests (`pytest`) run on `push`/`pull_request` only and never block open-position management.
+- **Market Gates (`src/market_data.py`):** Regular US market-hours gate (`America/New_York`), data freshness check, and closed-bars-only filtering (no repainting).
+- **Multi-Bar Exit & EOD Flatten (`src/strategies.py`):** Scans all missed closed bars since `last_checked_utc`, applies gap-aware Stop-Loss, Take-Profit, Auto Break-Even, and mandatory intraday EOD flatten 15 minutes before close.
+- **Indicators & Risk (`src/risk.py`, `src/strategies.py`):** Session-aware VWAP, independent signal-family confluence, sector correlation cap (`max_positions_per_sector: 1`), earnings blackout, and triple-lock live safety (`mode: live`, `broker: alpaca`, `live_trading_confirmed: true`, `ALLOW_LIVE_TRADING=true`).
+- **Stage C Shadow Trading (`src/shadow.py`):** Logs every taken and vetoed signal to `state/shadow_signals.csv` and resolves virtual outcomes (`TP_FIRST`, `SL_FIRST`, `TIMEOUT`).
+- **Optimizer Gate:** `execution.use_optimized_params` is `false` until forward/walk-forward validation proves edge.

@@ -6,6 +6,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -17,6 +18,63 @@ logger = get_logger(__name__)
 
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 USER_AGENT = "Mozilla/5.0 (compatible; TradingAgent/4.0; +https://github.com/FadyIasaad/trading-agent)"
+
+NY_TZ = ZoneInfo("America/New_York")
+TIMEFRAME_MINUTES = {"15m": 15, "1h": 60, "1D": 1440}
+
+
+def is_us_market_open(
+    now_utc: datetime,
+    min_minutes_after_open: int = 5,
+    max_minutes_after_open: int = 390,
+) -> tuple[bool, str]:
+    """Return (is_open, reason_ar) checking regular US market hours (09:30-16:00 ET, Mon-Fri)."""
+    now_ny = now_utc.astimezone(NY_TZ)
+    if now_ny.weekday() >= 5:
+        return False, "السوق الأمريكي مغلق (عطلة نهاية الأسبوع)."
+
+    market_open = now_ny.replace(hour=9, minute=30, second=0, microsecond=0)
+    earliest = market_open + timedelta(minutes=min_minutes_after_open)
+    latest = market_open + timedelta(minutes=max_minutes_after_open)
+
+    if now_ny < earliest:
+        return False, f"السوق لم يفتح بعد أو في الدقائق الأولى ({now_ny.strftime('%H:%M %Z')})."
+    if now_ny > latest:
+        return False, f"انتهت ساعات التداول الرسمية ({now_ny.strftime('%H:%M %Z')})."
+    return True, ""
+
+
+def filter_closed_bars(
+    df: pd.DataFrame,
+    timeframe: str,
+    now_utc: datetime,
+) -> pd.DataFrame:
+    """Keep only fully closed candles (prevents intraday repainting on forming bar)."""
+    if df is None or df.empty or timeframe == "1D":
+        return df
+    bar_mins = TIMEFRAME_MINUTES.get(timeframe, 15)
+    cutoff = now_utc - timedelta(minutes=bar_mins)
+    closed = df[df["timestamp"] <= cutoff].reset_index(drop=True)
+    return closed if len(closed) >= 30 else df
+
+
+def is_data_fresh(
+    df: pd.DataFrame,
+    timeframe: str,
+    now_utc: datetime,
+    max_age_minutes: int = 40,
+) -> bool:
+    """Return True if the latest bar is within acceptable freshness window."""
+    if df is None or df.empty:
+        return False
+    if timeframe == "1D":
+        return True
+    last_ts = df["timestamp"].iloc[-1].to_pydatetime()
+    if last_ts.tzinfo is None:
+        last_ts = last_ts.replace(tzinfo=timezone.utc)
+    age_mins = (now_utc - last_ts).total_seconds() / 60.0
+    return age_mins <= max_age_minutes
+
 
 TIMEFRAME_TO_YAHOO = {
     "15m": ("15m", "1mo"),
@@ -302,5 +360,17 @@ def compute_indicators(
 
     vol_avg = out["volume"].rolling(20, min_periods=5).mean().replace(0.0, np.nan)
     out["volume_ratio"] = (out["volume"] / vol_avg).fillna(1.0)
+
+    # Session-aware intraday VWAP (resets each NY trading day)
+    typical_price = (out["high"] + out["low"] + close) / 3.0
+    if "timestamp" in out.columns and pd.api.types.is_datetime64_any_dtype(out["timestamp"]):
+        ny_dates = out["timestamp"].dt.tz_convert(NY_TZ).dt.date
+        tp_vol = (typical_price * out["volume"]).groupby(ny_dates).cumsum()
+        cum_vol = out["volume"].groupby(ny_dates).cumsum().replace(0.0, np.nan)
+    else:
+        tp_vol = (typical_price * out["volume"]).cumsum()
+        cum_vol = out["volume"].cumsum().replace(0.0, np.nan)
+    out["vwap"] = (tp_vol / cum_vol).fillna(close)
+    out["vwap_diff_pct"] = ((close - out["vwap"]) / out["vwap"].replace(0.0, np.nan)).fillna(0.0) * 100.0
 
     return out
